@@ -23,7 +23,7 @@ contains
     namelist /init/ initial_condition, amplitude, seed, kpeak, tg_amplitude, tg_mode
     namelist /damping/ damp_kpar, damp_kperp, damp_rate, damp_hard, damp_edge, damp_norm, damp_mean, damp_follow, damp_angle, &
       damp_rw, damp_delta
-    namelist /production/ prod_kc, prod_edge
+    namelist /production/ prod_kc, prod_edge, prod_lu, prod_orr, prod_lu_start, prod_orr_start, prod_orr_set
 
     ! defaults: the Sekimoto, Dong & Jimenez (2016) box Lx:Ly:Lz = 3:2:1
     nx = 63; ny = 128; nz = 63
@@ -43,7 +43,8 @@ contains
     damp_norm = 2.0d0; damp_mean = .false.; damp_follow = .true.; damp_angle = 0.0d0
     damp_rw = 1.0d0; damp_delta = 0.0d0
     tg_amplitude = 1.0d0; tg_mode = 1
-    prod_kc = 0.0d0; prod_edge = 0.0d0
+    prod_kc = 0.0d0; prod_edge = 0.0d0; prod_lu = 1.0d0; prod_orr = 1.0d0
+    prod_lu_start = -huge(1.0d0); prod_orr_start = -huge(1.0d0); prod_orr_set = 'all'
 
     open (newunit=unit, file=filename, status='old', action='read', iostat=ios)
     if (ios /= 0) then
@@ -122,6 +123,21 @@ contains
       print *, 'ERROR: the production filter needs prod_kc >= 0, 0 <= prod_edge < 1'
       error stop 1
     end if
+    ! Weights outside [0, 1] are meaningful (< 0 reverses a transfer, > 1 amplifies it) but are rarely intended.  Printed from
+    ! the terminal rank when this routine is called after the MPI set-up (every program here does).
+    if ((prod_lu < 0.0d0 .or. prod_lu > 1.0d0 .or. prod_orr < 0.0d0 .or. prod_orr > 1.0d0) .and. has_terminal) &
+      write (*, '(A,ES10.3,A,ES10.3,A)') ' WARNING: prod_lu =', prod_lu, ', prod_orr =', prod_orr, &
+        ' outside [0, 1]: a transfer is reversed (< 0) or amplified (> 1)'
+
+    ! the set of columns of prod_orr: case does not matter
+    prod_orr_set = lower_case(adjustl(prod_orr_set))
+    if (trim(prod_orr_set) /= 'all' .and. trim(prod_orr_set) /= '2d' .and. trim(prod_orr_set) /= 'non2d') then
+      print *, "ERROR: prod_orr_set must be 'all', '2d' or 'non2d', not '"//trim(prod_orr_set)//"'"
+      error stop 1
+    end if
+    ! the sets are defined by the lab-frame kz = 0: with S2 /= 0 they are not the columns where k_perp = 0 (b = S kz - S2 kx = 0)
+    if (trim(prod_orr_set) /= 'all' .and. (s2_mean /= 0.0d0 .or. s2_amplitude /= 0.0d0) .and. has_terminal) &
+      write (*, '(A)') " WARNING: prod_orr_set /= 'all' with S2 /= 0: the set is the lab-frame kz = 0, not k_perp = 0 (they coincide only for S2 = 0)"
 
     ! derived quantities
     ni = 1.0d0/re
@@ -171,6 +187,16 @@ contains
     if (damp_kpar > 0.0d0 .and. damp_rw > 1.0d0) write (*, '(A,F8.4,A,F8.4)') &
       '   damping, wide-strip mask: rw=', damp_rw, '  delta=', damp_delta
     if (prod_kc > 0.0d0) write (*, '(A,F8.4,A,F6.3)') '   production filter: |k_h| >=', prod_kc, '  edge=', prod_edge
+    if (prod_lu /= 1.0d0 .or. prod_orr /= 1.0d0) write (*, '(A,F8.4,A,F8.4,A)') &
+      '   production weights: lift-up prod_lu =', prod_lu, '  Orr transfer prod_orr =', prod_orr, '  (times the filter G)'
+    if (trim(prod_orr_set) == '2d') write (*, '(A)') &
+      '   Orr transfer weight prod_orr applies to the 2D modes (kz = 0, kx /= 0) only; every other column keeps the weight G'
+    if (trim(prod_orr_set) == 'non2d') write (*, '(A)') &
+      '   Orr transfer weight prod_orr applies to every column but the 2D modes (kz = 0, kx /= 0), which keep the weight G'
+    if (prod_lu_start > -0.5d0*huge(1.0d0)) write (*, '(A,F12.5,A)') &
+      '   lift-up: weight prod_lu from time', prod_lu_start, ' (before: the filter G alone, prod_lu = 1)'
+    if (prod_orr_start > -0.5d0*huge(1.0d0)) write (*, '(A,F12.5,A)') &
+      '   Orr transfer: weight prod_orr from time', prod_orr_start, ' (before: the filter G alone, prod_orr = 1)'
     write (*, '(A,F10.6,A,F10.6,A,F10.3)') '   deltat=', deltat, '   cflmax=', cflmax, '   t_max =', t_max
     write (*, '(A,F10.4,A,F10.4,A,F10.4)') '   dt_stat=', dt_stat, '  dt_field=', dt_field, '  dt_save=', dt_save
     write (*, '(A,I10,A,F10.0,A,L1,A,L1,A,A)') '   nstep =', nstep, '   wall_max =', wall_max, &
@@ -184,5 +210,17 @@ contains
       '   tg_amplitude=', tg_amplitude, '   tg_mode=', tg_mode
     write (*, '(A)') ' '
   end subroutine print_input
+
+  ! s in lower case (letters of the ASCII range only)
+  function lower_case(s) result(t)
+    character(len=*), intent(in) :: s
+    character(len=len(s)) :: t
+    integer :: i, c
+    t = s
+    do i = 1, len(s)
+      c = iachar(s(i:i))
+      if (c >= iachar('A') .and. c <= iachar('Z')) t(i:i) = achar(c + 32)
+    end do
+  end function lower_case
 
 end module hst_input
