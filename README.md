@@ -15,8 +15,15 @@ optionally with an unsteady spanwise component `W = S2(t)*y`
 (an oscillating spanwise profile at mid-box driven by its body force, the
 `SLdata.cpl` model, on a grid clustered at mid-box with `ystretch`),
 optionally with a large-scale damping of the Fourier columns inside an
-ellipse of the shear frame (the `&damping` group, [DAMPING.md](DAMPING.md):
-an enlarged box that keeps the length scale of a small one), in a
+ellipse of the shear frame (the `&damping` group, [doc.damping/DAMPING.md](doc.damping/DAMPING.md):
+an enlarged box that keeps the length scale of a small one), or with a
+production filter (the `&production` group,
+[doc.production/production_filter.md](doc.production/production_filter.md): the mean shear
+produces energy only in the Fourier columns with `sqrt(kx^2 + kz^2) >=
+prod_kc`, sharply or through a smooth edge, which sets a length scale
+that does not depend on the direction of the shear; `prod_lu` and `prod_orr` weight its two mechanisms, the
+lift-up and the Orr energy transfer, apart, `prod_lu_start`, `prod_orr_start` give the time from which each weight applies, and `prod_orr_set` restricts the Orr weight to the 2D modes or to all the other columns:
+[doc.production/selective_lu_orr.md](doc.production/selective_lu_orr.md)), in a
 box that is periodic in `x` (streamwise) and `z` (spanwise) and
 shear-periodic in `y`: Fourier in `x` and `z` with 3/2 dealiasing, compact
 (five-point, fourth-order for `d/dy` and `d2/dy2`, sixth for `d4/dy4`)
@@ -148,7 +155,7 @@ starts from a field, the restart file (`Dati.cart.in...`, named by
 `fields/`, `p_fields/`, `statistics/` (with `statistics/spectra/`) and `vtks/`
 (`mkdir -p`: existing directories and their contents are left alone).
 The run-time statistics below, `Runtimedata`, `variances_runtime.dat` and, when
-active, `stokes_runtime.dat` and `damping_runtime.dat`, are written to
+active, `stokes_runtime.dat`, `damping_runtime.dat` and `production_runtime.dat`, are written to
 `statistics/`, the directory that `post/cpl/` and `postpro` write their
 statistics to as well.  The files are always opened for appending: they are
 never truncated, a restart continues them (with one repeated line at the
@@ -287,6 +294,15 @@ tests/run_tests.sh build-cpu 2         # or build-gpu; second argument: ranks
   treatment of the mean-shear advection (second order in dy, FINDINGS.md),
   4e-9 with `exact_shift = .true.`; also with constant and oscillating
   spanwise shear S2 (4e-9).
+- `test_kelvin_s2`: one Fourier column as a time series, with the production
+  filter and an oscillating S2 (13 decks: 10 periods, kx = 0 and kx != 0,
+  G = 0, 0.2-0.4 and 1, S T = 1.75 to 14, S2 switched on late, and four
+  order-of-accuracy runs with a constant-S2 control).  Checks v, eta, the
+  energy (no gain for G = 0), the projection residual on exp(i ky(t) y) and
+  gamma_y at eight times per period, against a closed form that holds for any
+  S2(t); `tests/kelvin_ref.py` is an independent reference that also checks
+  four of the tables, `tests/kelvin_s2_study.py` runs the full matrix.
+  tests/KELVIN_S2.md.
 - `test_pressure`: Taylor-Green vortex against its exact pressure
   (1.9e-5 at ny = 64).
 - `test_taylorgreen`: Taylor-Green vortices in two orientations decay
@@ -370,8 +386,10 @@ snapshots at 19-29 s each.
 | machines | istmio2, istmcetus, istmcorax (RTX 3060 / A6000 / RTX 5090), HoreKA (4 x A100 per node) |
 | NCCL transport | done, `make GPU=1 NCCL=1`, deck parameter `transport` (FINDINGS.md) |
 | y decomposition | merged into `main` in session 11 (tags `xz-parallel` before, `xyz-parallel` after; DESIGN.md 7 (i), WP6): `npy` in `&mesh`, validated at 2 and 4 slabs on CPU and GPU and on two HoreKA nodes; 2 x 4 A100 at 1.33x (256^3) and 1.79x (512^3) one node (FINDINGS.md); `npy = 0` (default) lets the code choose: one slab per node |
-| large-scale damping | merged from `damping_from_main` (DAMPING.md): `&damping` masks the x-z columns inside an ellipse of the shear frame, so a box enlarged n times keeps the small box's length scale at any shear direction; hard mask (Galerkin truncation) or soft rate; campaign n = 2..5 at four angles: the structure (S*, b_ij, correlations) is angle independent from n = 3 on, the level follows the lattice count near the ellipse (1/n) |
-| safety net | `tests/run_tests.sh` (15 runs, three of them the damping Kelvin modes) and `tests/regression.sh` (three decks at 1e-10) on CPU and GPU |
+| large-scale damping | merged from `damping_from_main` (doc.damping/DAMPING.md): `&damping` masks the x-z columns inside an ellipse of the shear frame, so a box enlarged n times keeps the small box's length scale at any shear direction; hard mask (Galerkin truncation) or soft rate; campaign n = 2..5 at four angles: the structure (S*, b_ij, correlations) is angle independent from n = 3 on, the level follows the lattice count near the ellipse (1/n) |
+| production filter | `&production` (`prod_kc`, `prod_edge`), `src/hst_production.f90`, [doc.production/production_filter.md](doc.production/production_filter.md): with a smooth edge the statistics of a 15 x 2 x 5 box are independent of the shear direction within 3 % in the level and 0.002 in the anisotropy; decks of the campaign in `doc.production/assets/campaign/` |
+| selective lift-up / Orr suppression | `prod_lu`, `prod_orr` the times `prod_lu_start`, `prod_orr_start` from which they apply, and the column set `prod_orr_set` of the Orr weight, in `&production`, `statistics/split_runtime.dat` (energy split toroidal / poloidal, production of the two mechanisms), [doc.production/selective_lu_orr.md](doc.production/selective_lu_orr.md): Kelvin-mode, order, budget and seeded-bug tests (`tests/split_*`, `kelvin_split_*` decks); the study runs themselves are not done |
+| safety net | `tests/run_tests.sh` (91 runs, three of them the damping, four the production-filter Kelvin modes, thirteen the oscillating-S2 Kelvin series, and 57 of the lift-up / Orr split: Kelvin modes, order of accuracy, statistics, energy budget, switch times, the column sets of the Orr weight) and `tests/regression.sh` (eleven decks at 1e-10) on CPU and GPU; `tests/split_bug_audit.py` plants the bugs of the split in a scratch copy |
 
 ## Layout
 
@@ -387,6 +405,7 @@ src/hst_initial.f90      seeded initial field
 src/hst_io.f90           restart and snapshot files
 src/hst_derivatives.f90  compact stencils, shear-periodic ghost rows
 src/hst_linsolve.f90     cyclic pentadiagonal solves, one thread per mode, rows built on the fly, real factor
+src/hst_production.f90   the production filter G(k_h) (doc.production/production_filter.md)
 src/hst_equations.f90    the equations and one RK step
 src/hst_stats.f90        statistics/Runtimedata and the other run-time files
 src/hst_pressure.f90     pressure at snapshot times
@@ -395,4 +414,6 @@ src/postpro/postpro.f90  post-processing: plane statistics, spectra and budgets 
 tests/                   test programs on tests/test_common.f90, decks, runner, regression, field comparison
 env/, jobs/              environment scripts and SLURM jobs
 examples/                benchmark decks
+doc.production/          the production filter: report, figures, and the decks, results and scripts of its campaign (assets/campaign/)
+doc.damping/             the large-scale damping: DAMPING.md, and the decks, figures and result tables of its campaign (assets/)
 ```

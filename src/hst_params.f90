@@ -42,7 +42,7 @@ module hst_params
   real(C_DOUBLE), save :: sl_amplitude, sl_period, sl_delta, sl_start
   logical, save :: sl_bodyforce, sl_ramp
   !$omp declare target(ni, S)
-  ! large-scale damping (hst_damping, DAMPING.md): a body force -gdamp(kx, kz) u on the
+  ! large-scale damping (hst_damping, doc.damping/DAMPING.md): a body force -gdamp(kx, kz) u on the
   ! columns inside the region r < 1 of the shear frame, r = ((|k_par|/damp_kpar)^p +
   ! (|k_perp|/damp_kperp)^p)^(1/p), p = damp_norm (2: ellipse).  damp_kpar = 0: off.
   ! Wide-strip mask (hard mask only, damp_rw > 1): in addition the columns of the strip
@@ -50,6 +50,19 @@ module hst_params
   ! |k_perp| < damp_delta*damp_kperp (damp_delta = 0: none kept).  damp_rw = 1: the plain ellipse.
   real(C_DOUBLE), save :: damp_kpar, damp_kperp, damp_rate, damp_edge, damp_norm, damp_angle, damp_rw, damp_delta
   logical, save :: damp_hard, damp_mean, damp_follow
+  ! production filter (hst_production, doc.production/production_filter.md): the mean shear produces only in the columns with
+  ! |k_h| = sqrt(kx^2 + kz^2) >= prod_kc (smoothstep from 0 to 1 over prod_kc (1 -+ prod_edge)).  0: off.
+  real(C_DOUBLE), save :: prod_kc, prod_edge
+  ! selective suppression (doc.production/selective_lu_orr.md): weights of the two mechanisms of the production, the lift-up
+  ! (tilting of the mean vorticity, source of eta) and the Orr energy transfer (tilting of the wavevector, the part of the d2v
+  ! equation that remains); the effective weight of a column is prod_lu G(k_h) and prod_orr G(k_h).  1: the production filter as is.
+  real(C_DOUBLE), save :: prod_lu, prod_orr
+  ! the time from which each weight applies (selective_lu_orr.md, section 9): before it the mechanism acts with the filter weight G
+  ! alone, from it with prod_lu G (prod_orr G).  The default -huge(1d0) is 'from the start of the run' (also after a restart).
+  real(C_DOUBLE), save :: prod_lu_start, prod_orr_start
+  ! the columns the weight prod_orr applies to (selective_lu_orr.md, section 10): 'all'; '2d': the 2D modes, kz = 0 and kx /= 0 (the lab
+  ! frame, = k_perp = 0 only for S2 = 0), every other column keeps the weight G; 'non2d': every column but those (the 2D modes keep G).
+  character(len=16), save :: prod_orr_set
 
   !------------------------------------------------------- clock and I/O ----
   real(C_DOUBLE), save :: deltat, dt_fixed, cflmax, cfl = 0.0d0   ! dt_fixed: deck value, 0 = from cflmax
@@ -91,6 +104,9 @@ module hst_params
   real(C_DOUBLE), allocatable, save :: der(:, :, :)     ! der(0:ny-1, 0:3, -2:2), see hst_derivatives
   real(C_DOUBLE), allocatable, save :: k2(:, :)         ! alfa^2+beta^2 (iz, ix)
   real(C_DOUBLE), allocatable, save :: gdamp(:, :)      ! damping rate of the column (iz, ix); hard mask: 1 = masked
+  real(C_DOUBLE), allocatable, save :: gprod(:, :)      ! production filter G of the column (iz, ix); 1 = full production
+  real(C_DOUBLE), allocatable, save :: glu(:, :)        ! weight of the lift-up (eta source) of the column: prod_lu*G
+  real(C_DOUBLE), allocatable, save :: gorr(:, :)       ! weight of the Orr energy transfer of the column: prod_orr*G
   complex(C_DOUBLE_COMPLEX), allocatable, save :: ialfa(:), ibeta(:)
   integer(C_INT), allocatable, save :: izd(:)           ! z mode -> padded index
   real(C_DOUBLE), save :: dx, dy, dz, factor            ! CFL spacings, 1/(2 nxd nzd)

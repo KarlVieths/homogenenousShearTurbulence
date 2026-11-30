@@ -1,0 +1,8 @@
+! Budget of the energy with the Orr weight in the 2D modes only (selective_lu_orr.md, sections 5.3 and 10; tests/split_budget.py): the
+! nonlinear run of split_budget_ny64 with prod_orr_set = '2d', prod_orr = 0.5 (no weight on the lift-up, no filter), S2 = 0.3 + 0.5 sin(2 pi t/2).
+! With S2 /= 0 the set is the lab-frame kz = 0 (hst warns): the budget d/dt (E_tor + E_pol) = sum glu P_LU + sum gorr P_Orr - diss holds all the same.
+&mesh  nx = 15, ny = 64, nz = 15, alfa0 = 2.0943951023931953, beta0 = 6.283185307179586, ly = 2.0 /
+&physics  re = 200.0, S = 1.0, linear = .false., exact_shift = .true., s2_mean = 0.3, s2_amplitude = 0.5, s2_period = 2.0 /
+&time_control  deltat = 0.002, cflmax = 0.0, t_max = 0.8, nstep = 100000, dt_stat = 0.01, dt_field = 1e9, dt_save = 1e9, time = 0.0, time_from_restart = .false. /
+&init  amplitude = 0.05, seed = 1, kpeak = 4.0 /
+&production  prod_kc = 0.0, prod_lu = 1.0, prod_orr = 0.5, prod_orr_set = '2d' /

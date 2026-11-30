@@ -40,6 +40,32 @@
 !     6 streaks      narrow and |k_par| < tol (the streaks of every length)
 !   Families 2, 3 overlap 4, 5 and 6: the shares do not add up to one.
 !   -<u_par v> = -(<u v> cos theta + <v w> sin theta) of the family's columns.
+! production_runtime.dat (production filter active), G the filter:
+!   time  ncol  uu_low  vv_low  ww_low  diss_low  uv_G  vw_G  uw_low
+!   (ncol columns with G < 1; <(1 - G) u u> etc. and nu <(1 - G) grad u :
+!   grad u> of the unforced range, which holds the (0,0) column's
+!   fluctuation whenever the totals do; <G u v>, <G w v>: the production
+!   is -S uv_G - S2 vw_G)
+! split_runtime.dat (always, except with a Stokes layer): the energy and its two
+!   routes of production, per unit volume (doc.production/selective_lu_orr.md, section 4):
+!   time  E_tor  E_pol  P_LU  P_Orr  gP_LU  gP_Orr  diss  P_LU(kpar=0)  P_Orr(kperp=0)  E_00
+!   With a = S alfa + S2 beta, b = S beta - S2 alfa (a = |(S, S2)| k_par, b = |(S, S2)| k_perp, the
+!   wavenumber along and across the shear direction), kh^2 = alfa^2 + beta^2 and the
+!   Fourier amplitudes of a column with kh > 0,
+!     P_Orr = -(a/kh^2) Re <(alfa u + beta w) v*>,   P_LU = -(b/kh^2) Re <(beta u - alfa w) v*>
+!     E_tor = <|beta u - alfa w|^2>/(2 kh^2),        E_pol = <|u|^2 + |v|^2 + |w|^2>/2 - E_tor
+!   (continuity gives D v = -i alfa u - i beta w, so no derivative is needed), summed over the
+!   columns with the weights of the other statistics (ix > 0 twice, y-average with dyl).  Then
+!     P_LU + P_Orr = -<u v> S - <v w> S2      (the production of Runtimedata)
+!     d/dt (E_tor + E_pol) = gP_LU + gP_Orr - diss,   gP_LU = sum glu P_LU,  gP_Orr = sum gorr P_Orr
+!   (columns 4, 5: the full mechanisms, 6, 7: what enters the budget with the weights
+!   glu = prod_lu G and gorr = prod_orr G of hst_production; no large-scale damping and no
+!   Stokes layer).  E_tor + E_pol = energy of Runtimedata: the (0,0) column, whose horizontal
+!   velocity is the kh -> 0 limit of the toroidal part, enters E_tor with its fluctuation about
+!   the box mean (E_00, column 11, is that part of column 2).  P_LU(kpar=0) is the sum over the
+!   columns with k_par = 0 (|a| < 1e-9 |(S, S2)| kh: ix = 0 for S2 = 0, where the Orr transfer
+!   vanishes) and P_Orr(kperp=0) over those with k_perp = 0 (iz = 0 for S2 = 0): the columns where
+!   one mechanism acts alone.
 ! statistics/spectra/exz<i>.dat (with every field snapshot): the column energies
 !   ix  iz  kx  kz  E  with E = ly/2 sum_y |u|^2 of the column (modes with
 !   ix > 0 counted twice, as in energy), averaged over the dt_stat samples
@@ -87,12 +113,13 @@ module hst_stats
   use hst_derivatives, only: s2_of, gamma_y_of
   use hst_stokes, only: stokes_active
   use hst_damping, only: damping_active, damping_theta, damping_soft_factor, damping_radius, ncol_damped
+  use hst_production, only: production_active, ncol_unforced, update_production_weights
 
   implicit none
   private
   public :: outstats, open_runtimedata, close_runtimedata, spectrum_write
 
-  integer, parameter :: unit_rt = 121, unit_var = 122, unit_sl = 123, unit_dp = 124, unit_df = 125
+  integer, parameter :: unit_rt = 121, unit_var = 122, unit_sl = 123, unit_dp = 124, unit_pf = 125, unit_sp = 126, unit_df = 127
   integer, parameter :: NFAM = 6                      ! families of columns of damping_families.dat
   real(C_DOUBLE), parameter :: FTOL = 1.0d-6          ! a column within FTOL of the strip edge / r = rw counts as on the boundary
   real(C_DOUBLE), allocatable, save :: fcol(:, :, :)  ! per-column second moments (uu, vv, ww, uv, vw, uw): device scratch
@@ -115,10 +142,25 @@ contains
       fcol = 0.0d0
       !$omp target enter data map(to: fcol)
     end if
+    if (has_terminal .and. production_active()) &
+      open (unit=unit_pf, file='statistics/production_runtime.dat', action='write', position='append')
+    if (has_terminal .and. .not. stokes_active()) call open_split()
     allocate (exz(-nz:nz, nx0:nxN), exz_acc(-nz:nz, nx0:nxN))
     exz = 0.0d0; exz_acc = 0.0d0; nacc = 0; t_acc0 = time; mean_acc = 0.0d0
     !$omp target enter data map(to: exz)
   end subroutine open_runtimedata
+
+  ! split_runtime.dat, appended to like the others; a new file gets a header line
+  ! ('#', so numpy.loadtxt skips it)
+  subroutine open_split()
+    logical :: ex
+    integer :: sz
+    ex = .false.; sz = 0
+    inquire (file='statistics/split_runtime.dat', exist=ex, size=sz)
+    open (unit=unit_sp, file='statistics/split_runtime.dat', action='write', position='append')
+    if (.not. ex .or. sz <= 0) write (unit_sp, '(A)') '# time E_tor E_pol P_LU P_Orr gP_LU gP_Orr diss ' // &
+      'P_LU(kpar=0) P_Orr(kperp=0) E_00   (per unit volume; selective_lu_orr.md section 4)'
+  end subroutine open_split
 
   subroutine close_runtimedata()
     if (has_terminal) close (unit_rt)
@@ -130,6 +172,8 @@ contains
       !$omp target exit data map(delete: fcol)
       deallocate (fcol)
     end if
+    if (has_terminal .and. production_active()) close (unit_pf)
+    if (has_terminal .and. .not. stokes_active()) close (unit_sp)
     !$omp target exit data map(delete: exz)
     deallocate (exz, exz_acc)
   end subroutine close_runtimedata
@@ -249,11 +293,78 @@ contains
     exz_acc = 0.0d0; nacc = 0; t_acc0 = time; mean_acc = 0.0d0
   end subroutine spectrum_write
 
+  ! The sums of split_runtime.dat over the whole box (box-height integrals, reduced
+  ! over the ranks, not yet divided by ly):
+  !   sp(1) E_tor (with the (0,0) column's fluctuation)  sp(2) E_pol
+  !   sp(3) P_LU   sp(4) P_Orr   sp(5) glu P_LU   sp(6) gorr P_Orr
+  !   sp(7) P_LU over the columns with k_par = 0   sp(8) P_Orr over those with k_perp = 0
+  !   sp(9) E_00
+  ! V is the velocity after linsolve, at the current time (S2 = s2_of(time), as Runtimedata).
+  subroutine split_sums(sp)
+    real(C_DOUBLE), intent(out) :: sp(9)
+    integer(C_INT) :: ix, iy, iz
+    real(C_DOUBLE) :: etor, epol, plu, porr, glup, gorrp, plu_par, porr_perp, raw00, m1, m2
+    real(C_DOUBLE) :: s2now, al, be, kh2, aa, bb, w, svec, qu, pl, po, ly_w
+    complex(C_DOUBLE_COMPLEX) :: cu, cv, cw, ct, cp
+    real(C_DOUBLE) :: sums00(2)
+    integer :: ierr
+
+    s2now = s2_of(time)
+    svec = sqrt(S*S + s2now*s2now)
+    call update_production_weights(time)       ! glu, gorr as in effect at this time (a row at a switch time shows the new ones)
+    etor = 0; epol = 0; plu = 0; porr = 0; glup = 0; gorrp = 0; plu_par = 0; porr_perp = 0; raw00 = 0; m1 = 0; m2 = 0
+    !$omp target teams distribute parallel do collapse(3) default(none) &
+    !$omp shared(V, dyl, glu, gorr, S, s2now, svec, alfa0, beta0, nx0, nxN, nz, ny0, nyN) &
+    !$omp private(ix, iy, iz, al, be, kh2, aa, bb, w, qu, pl, po, cu, cv, cw, ct, cp) &
+    !$omp reduction(+:etor, epol, plu, porr, glup, gorrp, plu_par, porr_perp, raw00, m1, m2)
+    do ix = nx0, nxN
+      do iz = -nz, nz
+        do iy = ny0, nyN
+          cu = V(iy, iz, ix, 1); cv = V(iy, iz, ix, 2); cw = V(iy, iz, ix, 3)
+          if (ix == 0 .and. iz == 0) then
+            ! no k_h: the horizontal velocity of the column about its box mean (v00 = 0), as in outstats
+            m1 = m1 + dreal(cu)*dyl(iy)
+            m2 = m2 + dreal(cw)*dyl(iy)
+            raw00 = raw00 + dyl(iy)*dreal(cu*conjg(cu) + cw*conjg(cw))
+            cycle
+          end if
+          al = alfa0*ix; be = beta0*iz
+          kh2 = al*al + be*be
+          aa = S*al + s2now*be                   ! |(S, S2)| k_par
+          bb = S*be - s2now*al                   ! |(S, S2)| k_perp
+          w = 2.0d0*dyl(iy)
+          if (ix == 0) w = dyl(iy)
+          ct = be*cu - al*cw                     ! -i eta
+          cp = al*cu + be*cw                     ! -D v, by continuity
+          qu = 0.5d0*w*dreal(cu*conjg(cu) + cv*conjg(cv) + cw*conjg(cw))
+          etor = etor + 0.5d0*w*dreal(ct*conjg(ct))/kh2
+          epol = epol + qu - 0.5d0*w*dreal(ct*conjg(ct))/kh2
+          pl = -w*bb/kh2*dreal(ct*conjg(cv))
+          po = -w*aa/kh2*dreal(cp*conjg(cv))
+          plu = plu + pl; porr = porr + po
+          glup = glup + glu(iz, ix)*pl; gorrp = gorrp + gorr(iz, ix)*po
+          if (abs(aa) <= 1.0d-9*svec*sqrt(kh2)) plu_par = plu_par + pl
+          if (abs(bb) <= 1.0d-9*svec*sqrt(kh2)) porr_perp = porr_perp + po
+        end do
+      end do
+    end do
+    sp = [etor, epol, plu, porr, glup, gorrp, plu_par, porr_perp, 0.0d0]
+    ! the (0,0) column: raw sums here, the box mean off after the reduction (sum dyl = ly up to round-off)
+    sp(9) = raw00
+    call MPI_Allreduce(MPI_IN_PLACE, sp, 9, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, ierr)
+    sums00(1) = m1; sums00(2) = m2
+    call MPI_Allreduce(MPI_IN_PLACE, sums00, 2, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, ierr)
+    ly_w = sum(dyl)
+    sp(9) = 0.5d0*(sp(9) - (sums00(1)**2 + sums00(2)**2)/ly_w)
+    sp(1) = sp(1) + sp(9)                       ! E_00 belongs to E_tor
+  end subroutine split_sums
+
   subroutine outstats()
     integer(C_INT) :: ix, iy, iz, c
     real(C_DOUBLE) :: w, eps, uv, uu, vv, ww, vw, uw, grad, mfx, mfz
     real(C_DOUBLE) :: q_in, q_out, e_in, e_out, g_in, g_out, l_in, l_out
-    real(C_DOUBLE) :: sums(16), q2, ed, pd, gsoft, qc, inv_ly, ly_w
+    real(C_DOUBLE) :: sums(24), q2, ed, pd, gsoft, qc, inv_ly, ly_w, gl, uul, vvl, wwl, epsl, gradl, uvg, vwg, uwl
+    real(C_DOUBLE) :: sp(9)
     integer(C_INT) :: inc00         ! 1: the (0,0) column enters the fluctuation (about its box mean)
     complex(C_DOUBLE_COMPLEX) :: cu, cv, cw, dq
     real(C_DOUBLE) :: fam(6, NFAM), sh15, th, ct, st, qf
@@ -264,12 +375,13 @@ contains
     ! the mode weight w, and integrating in y gives a box-height integral.
     eps = 0; uv = 0; uu = 0; vv = 0; ww = 0; vw = 0; uw = 0; mfx = 0; mfz = 0
     q_in = 0; q_out = 0; e_in = 0; e_out = 0; ed = 0; pd = 0
+    uul = 0; vvl = 0; wwl = 0; epsl = 0; uvg = 0; vwg = 0; uwl = 0
     gsoft = damping_soft_factor()
     inc00 = 1
     if (stokes_active()) inc00 = 0         ! the column is the imposed Stokes layer: mean flow
     !$omp target teams distribute parallel do collapse(3) default(none) &
-    !$omp shared(V, k2, dyl, inlayer, gdamp, gsoft, inc00, nx0, nxN, nz, ny0, nyN) private(ix, iy, iz, w, cu, cv, cw, qc) &
-    !$omp reduction(+:eps, uv, uu, vv, ww, vw, uw, mfx, mfz, q_in, q_out, e_in, e_out, ed, pd)
+    !$omp shared(V, k2, dyl, inlayer, gdamp, gprod, gsoft, inc00, nx0, nxN, nz, ny0, nyN) private(ix, iy, iz, w, cu, cv, cw, qc, gl) &
+    !$omp reduction(+:eps, uv, uu, vv, ww, vw, uw, mfx, mfz, q_in, q_out, e_in, e_out, ed, pd, uul, vvl, wwl, epsl, uvg, vwg, uwl)
     do ix = nx0, nxN
       do iz = -nz, nz
         do iy = ny0, nyN
@@ -287,6 +399,10 @@ contains
               uu = uu + dyl(iy)*dreal(cu*conjg(cu))
               ww = ww + dyl(iy)*dreal(cw*conjg(cw))
               uw = uw + dyl(iy)*dreal(cu*conjg(cw))
+              gl = 1.0d0 - gprod(iz, ix)   ! the column is unforced whenever the filter is on (G(0) = 0)
+              uul = uul + gl*dyl(iy)*dreal(cu*conjg(cu))
+              wwl = wwl + gl*dyl(iy)*dreal(cw*conjg(cw))
+              uwl = uwl + gl*dyl(iy)*dreal(cu*conjg(cw))
             end if
             cycle
           end if
@@ -303,6 +419,14 @@ contains
           vw = vw + w*dreal(cw*conjg(cv))
           uw = uw + w*dreal(cu*conjg(cw))
           eps = eps + w*k2(iz, ix)*dreal(cu*conjg(cu) + cv*conjg(cv) + cw*conjg(cw))
+          gl = 1.0d0 - gprod(iz, ix)       ! production filter: the unforced share of the column
+          uul = uul + gl*w*dreal(cu*conjg(cu))
+          vvl = vvl + gl*w*dreal(cv*conjg(cv))
+          wwl = wwl + gl*w*dreal(cw*conjg(cw))
+          uwl = uwl + gl*w*dreal(cu*conjg(cw))
+          epsl = epsl + gl*w*k2(iz, ix)*dreal(cu*conjg(cu) + cv*conjg(cv) + cw*conjg(cw))
+          uvg = uvg + gprod(iz, ix)*w*dreal(cu*conjg(cv))
+          vwg = vwg + gprod(iz, ix)*w*dreal(cw*conjg(cv))
           if (inlayer(iy) == 1) then
             q_in = q_in + w*dreal(cu*conjg(cu) + cv*conjg(cv) + cw*conjg(cw))
             e_in = e_in + w*k2(iz, ix)*dreal(cu*conjg(cu) + cv*conjg(cv) + cw*conjg(cw))
@@ -316,9 +440,9 @@ contains
     ! y derivatives of the three components, one at a time, into scratch
     do c = 1, 3
       call line_solve(KIND_DY, 0.0d0, V(:, :, :, c), rhs(:, :, :, 1))
-      grad = 0; g_in = 0; g_out = 0
+      grad = 0; g_in = 0; g_out = 0; gradl = 0
       !$omp target teams distribute parallel do collapse(3) default(none) &
-      !$omp shared(rhs, dyl, inlayer, inc00, nx0, nxN, nz, ny0, nyN) private(ix, iy, iz, w, dq) reduction(+:grad, g_in, g_out)
+      !$omp shared(rhs, dyl, inlayer, gprod, inc00, nx0, nxN, nz, ny0, nyN) private(ix, iy, iz, w, dq) reduction(+:grad, g_in, g_out, gradl)
       do ix = nx0, nxN
         do iz = -nz, nz
           do iy = ny0, nyN
@@ -328,6 +452,7 @@ contains
             if (ix == 0) w = dyl(iy)
             dq = rhs(iy, iz, ix, 1)
             grad = grad + w*dreal(dq*conjg(dq))
+            gradl = gradl + (1.0d0 - gprod(iz, ix))*w*dreal(dq*conjg(dq))
             if (inlayer(iy) == 1) then
               g_in = g_in + w*dreal(dq*conjg(dq))
             else
@@ -336,7 +461,7 @@ contains
           end do
         end do
       end do
-      eps = eps + grad; e_in = e_in + g_in; e_out = e_out + g_out
+      eps = eps + grad; e_in = e_in + g_in; e_out = e_out + g_out; epsl = epsl + gradl
     end do
     ! column energies (the 2-D spectrum), accumulated on the host
     !$omp target teams distribute parallel do collapse(2) default(none) &
@@ -356,8 +481,9 @@ contains
     !$omp target update from(exz)
     exz_acc = exz_acc + exz; nacc = nacc + 1
     ! over the ranks, then back into the named quantities
-    sums = [eps, uv, uu, vv, ww, vw, uw, mfx, mfz, q_in, q_out, e_in, e_out, ed, pd, dble(ncol_damped)]
-    call MPI_Allreduce(MPI_IN_PLACE, sums, 16, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, ierr)
+    sums = [eps, uv, uu, vv, ww, vw, uw, mfx, mfz, q_in, q_out, e_in, e_out, ed, pd, dble(ncol_damped), &
+            uul, vvl, wwl, epsl, uvg, vwg, dble(ncol_unforced), uwl]
+    call MPI_Allreduce(MPI_IN_PLACE, sums, 24, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, ierr)
     eps = sums(1); uv = sums(2); uu = sums(3); vv = sums(4); ww = sums(5); vw = sums(6); uw = sums(7)
     mfx = sums(8); mfz = sums(9); q_in = sums(10); q_out = sums(11); e_in = sums(12); e_out = sums(13)
     ed = sums(14); pd = sums(15)
@@ -368,9 +494,14 @@ contains
       ww = ww - mfz*mfz/ly_w
       uw = uw - mfx*mfz/ly_w
       mean_acc = mean_acc + (mfx*mfx + mfz*mfz)/ly_w
+      if (production_active()) then        ! and off the unforced range, which holds the column (G(0) = 0)
+        sums(17) = sums(17) - mfx*mfx/ly_w; sums(19) = sums(19) - mfz*mfz/ly_w; sums(24) = sums(24) - mfx*mfz/ly_w
+      end if
     end if
     q2 = uu + vv + ww
     if (damping_active()) call family_stats(inc00, mfx, mfz, fam, sh15)
+    sp = 0.0d0
+    if (.not. stokes_active()) call split_sums(sp)    ! collective
     if (has_terminal) then
       ! Convert the box-height integrals to y-averaged (box-mean) quantities
       ! with physically-meaningful units (mean per unit volume), so nothing
@@ -410,6 +541,16 @@ contains
         end do
         write (unit_df, '(A)') ''
         flush (unit_df)
+      end if
+      if (.not. stokes_active()) then
+        write (unit_sp, '(ES23.15,10(1X,ES23.15))') time, sp(1)*inv_ly, sp(2)*inv_ly, sp(3)*inv_ly, sp(4)*inv_ly, &
+          sp(5)*inv_ly, sp(6)*inv_ly, ni*eps*inv_ly, sp(7)*inv_ly, sp(8)*inv_ly, sp(9)*inv_ly
+        flush (unit_sp)
+      end if
+      if (production_active()) then
+        write (unit_pf, '(ES23.15,1X,I8,7(1X,ES23.15))') time, nint(sums(23)), sums(17)*inv_ly, sums(18)*inv_ly, sums(19)*inv_ly, &
+          ni*sums(20)*inv_ly, sums(21)*inv_ly, sums(22)*inv_ly, sums(24)*inv_ly
+        flush (unit_pf)
       end if
     end if
   end subroutine outstats

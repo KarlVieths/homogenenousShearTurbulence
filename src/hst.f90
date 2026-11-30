@@ -33,6 +33,7 @@ program hst
   use hst_pressure
   use hst_stokes
   use hst_damping
+  use hst_production
   use hst_timer
 #ifdef HAVE_CUDA
   use omp_lib
@@ -66,6 +67,7 @@ program hst
   call init_linsolve()
   call setup_derivatives()
   call damping_setup()
+  call production_setup()
   call make_output_dirs()
   if (restart_from_file) then
     call restart_read(trim(restart_file))    ! loads the file, or generates a field if it is absent
@@ -82,6 +84,7 @@ program hst
     if (damp_hard) call damping_zero_state()
     if (has_terminal) call damping_report()
   end if
+  call update_production_weights(time)     ! the time is that of the field now (a restart): the weights in effect there
   call stokes_setup()
   call stokes_apply()
   do m = 1, 3
@@ -174,6 +177,7 @@ contains
     if (cflmax > 0.0d0 .and. cfl > 0.0d0) deltat = cflmax/cfl
     if (dt_fixed > 0.0d0) deltat = min(deltat, dt_fixed)
     if (dt_fixed > 0.0d0 .and. cflmax <= 0.0d0) deltat = dt_fixed
+    deltat = production_clip_dt(time, deltat)      ! a step ends on a switch time of prod_lu_start, prod_orr_start
   end subroutine new_timestep
 
   ! Sets wall_reached on every rank when the terminal rank has spent wall_max
