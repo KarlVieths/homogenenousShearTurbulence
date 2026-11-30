@@ -2,7 +2,25 @@
 
 Copy the block at the end as the opening message of the next session.
 
-## Session 17 (2026-11-13 to 16): production filter, branch `production_filter`
+## Session 18 (2026-11-30): one main
+
+- `production_filter` is merged into `main`; there is one branch.  Every model is a namelist group of its
+  own and off by default: `&damping` (with the wide-strip mask `damp_rw`, `damp_delta`), `&production`
+  (`prod_kc`, `prod_edge`, `prod_lu`, `prod_orr`, `prod_lu_start`, `prod_orr_start`, `prod_orr_set`), S2,
+  the Stokes layer.  A deck with none of them is the plain shear DNS.
+- Conflicts were additive.  One real clash: `damping_families.dat` and `production_runtime.dat` both used
+  Fortran unit 125 in `hst_stats.f90`; the families file is now 127.
+- Checked: CPU suite (1 rank, numpy and scipy, nothing skipped) and GPU suite (artemis cc75, 1 rank),
+  `tests/regression.sh` on CPU and GPU (11 decks), and four damped decks (hard, soft, wide strip with
+  sliver, rectangle with the mean damped) against the binary of the old `main` b20e70a: fields and
+  statistics agree to 1e-14.
+- Not run on the merged tree: 2 ranks, npy > 1, NCCL, HoreKA2.
+- Not in the merge: PRODMASK v2 (git stash, see the memory notes), the production runs and campaigns.
+- Tests that use scipy (`kelvin_ref.py`) are skipped silently when the active Python lacks it; the
+  `.venv-post` has numpy but no scipy.  Put a Python with both first on `PATH` (not `/usr/bin` itself: the
+  system `mpirun` would hide the NVHPC one).
+
+## Session 17 (2026-11-13 to 16): production filter, formerly branch `production_filter`
 
 - `&production` (`prod_kc`, `prod_edge`), `src/hst_production.f90`: the mean
   shear produces only in the columns with sqrt(kx^2 + kz^2) >= prod_kc, a

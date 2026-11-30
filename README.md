@@ -37,6 +37,10 @@ which removes a second-order error at the cost of four extra line solves
 per substep (FINDINGS.md).  The pressure is computed online at snapshot
 times.
 
+The optional models above (the oscillating `S2`, the Stokes layer, `&damping`, `&production`) are switched
+by the deck and are off by default: a deck without them is the plain shear DNS, and the regression decks
+`small`, `small_s2x`, `small_stokes` check that against stored fields.
+
 **Axis convention:** the shear direction is `y`, as in the channel code.
 The CPL code calls that direction `z` (and its `w` is our `v`).
 
@@ -386,10 +390,10 @@ snapshots at 19-29 s each.
 | machines | istmio2, istmcetus, istmcorax (RTX 3060 / A6000 / RTX 5090), HoreKA (4 x A100 per node) |
 | NCCL transport | done, `make GPU=1 NCCL=1`, deck parameter `transport` (FINDINGS.md) |
 | y decomposition | merged into `main` in session 11 (tags `xz-parallel` before, `xyz-parallel` after; DESIGN.md 7 (i), WP6): `npy` in `&mesh`, validated at 2 and 4 slabs on CPU and GPU and on two HoreKA nodes; 2 x 4 A100 at 1.33x (256^3) and 1.79x (512^3) one node (FINDINGS.md); `npy = 0` (default) lets the code choose: one slab per node |
-| large-scale damping | merged from `damping_from_main` (doc.damping/DAMPING.md): `&damping` masks the x-z columns inside an ellipse of the shear frame, so a box enlarged n times keeps the small box's length scale at any shear direction; hard mask (Galerkin truncation) or soft rate; campaign n = 2..5 at four angles: the structure (S*, b_ij, correlations) is angle independent from n = 3 on, the level follows the lattice count near the ellipse (1/n) |
+| large-scale damping | merged from `damping_from_main` (doc.damping/DAMPING.md): `&damping` masks the x-z columns inside an ellipse of the shear frame, so a box enlarged n times keeps the small box's length scale at any shear direction; hard mask (Galerkin truncation) or soft rate; campaign n = 2..5 at four angles: the structure (S*, b_ij, correlations) is angle independent from n = 3 on, the level follows the lattice count near the ellipse (1/n); `damp_rw`, `damp_delta`: the wide-strip mask (hard mask only, DAMPING.md section 5), `statistics/damping_families.dat`: the second moments of six overlapping families of columns |
 | production filter | `&production` (`prod_kc`, `prod_edge`), `src/hst_production.f90`, [doc.production/production_filter.md](doc.production/production_filter.md): with a smooth edge the statistics of a 15 x 2 x 5 box are independent of the shear direction within 3 % in the level and 0.002 in the anisotropy; decks of the campaign in `doc.production/assets/campaign/` |
 | selective lift-up / Orr suppression | `prod_lu`, `prod_orr` the times `prod_lu_start`, `prod_orr_start` from which they apply, and the column set `prod_orr_set` of the Orr weight, in `&production`, `statistics/split_runtime.dat` (energy split toroidal / poloidal, production of the two mechanisms), [doc.production/selective_lu_orr.md](doc.production/selective_lu_orr.md): Kelvin-mode, order, budget and seeded-bug tests (`tests/split_*`, `kelvin_split_*` decks); the study runs themselves are not done |
-| safety net | `tests/run_tests.sh` (91 runs, three of them the damping, four the production-filter Kelvin modes, thirteen the oscillating-S2 Kelvin series, and 57 of the lift-up / Orr split: Kelvin modes, order of accuracy, statistics, energy budget, switch times, the column sets of the Orr weight) and `tests/regression.sh` (eleven decks at 1e-10) on CPU and GPU; `tests/split_bug_audit.py` plants the bugs of the split in a scratch copy |
+| safety net | `tests/run_tests.sh` (the damping: six Kelvin modes (three with the wide-strip mask) and `test_damping_mask`; four the production-filter Kelvin modes, thirteen the oscillating-S2 Kelvin series, and 57 of the lift-up / Orr split: Kelvin modes, order of accuracy, statistics, energy budget, switch times, the column sets of the Orr weight) and `tests/regression.sh` (eleven decks at 1e-10) on CPU and GPU; `tests/split_bug_audit.py` plants the bugs of the split in a scratch copy |
 
 ## Layout
 
