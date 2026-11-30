@@ -83,7 +83,8 @@ kit_project_usage                  # granted and used hours of the project (cpu 
 
 ```
 cd $HST_ROOT && git status && git log --oneline -3
-git branch --show-current                                   # production_filter (main has no production filter)
+git fetch && git branch --show-current                      # main: since 2026-11-30 the only branch (production_filter is merged and deleted on origin)
+                                                            # if it still says production_filter: git checkout main && git pull
 git merge-base --is-ancestor f4f2e69 HEAD && echo "device-memory fix present"      # git pull first if not
 ./compile-horeka2.sh --status      # which builds exist, from which commit, 'STALE' if src/, Makefile or env/ changed since
 ./compile-horeka2.sh h100 h200 cpu # (re)build; add b200 once gpu-b200 is open; no argument = all of them
@@ -91,7 +92,7 @@ git merge-base --is-ancestor f4f2e69 HEAD && echo "device-memory fix present"   
 
 **Every binary built before 2026-11-25 must be rebuilt**: it leaks device memory, about 27 KiB per step per rank (about 8 GiB over the 300 000 steps of a baseline-box run, 12-13 GiB over the 460 000-510 000 steps of `1e` and `3b`), fixed in `f4f2e69` (`transpose_tile_kernel`, `src/hst_mpi.f90`; results bit for bit unchanged).  Builds made by hand have no `BUILD_INFO`, so `--status` cannot tell they are old: rebuild them all.
 
-`compile-horeka2.sh` (the repository's build routine, rewritten 2026-11-25; the file is git-ignored: copy it to HoreKA2, e.g. `rsync -a compile-horeka2.sh <login>:$HST_ROOT/`) submits **one build job per GPU type to
+`compile-horeka2.sh` (the repository's build routine, rewritten 2026-11-25; tracked since `c9572b9`, so the `git pull` above brings it) submits **one build job per GPU type to
 the matching partition** (`gpu-h100`, `gpu-h200`, `gpu-b200`), so that each binary is built on the kind of node it will run on (the B200 nodes are ARM Grace, the others x86-64), all in parallel, and waits for them; `cpu` is built where you run it.
 Each job checks the node (GPU name and CPU architecture), builds into `build-gpu-<device>.new`, checks the binary's architecture, runs the repository's small deck for 20 steps on one GPU, writes
 `build-gpu-<device>/BUILD_INFO` (commit, node, GPU, driver, compiler, modules) and only then replaces the old build (kept as `.old`).  A failed build leaves the previous binary alone; logs are in `build-logs/`.
@@ -106,7 +107,7 @@ cd $WS/square_seed_ensemble   && ./check.sh decks
 cd $WS/square_robustness      && python3 make_manifest.py --check manifest_document.csv && python3 make_runs.py && python3 check.py
 ```
 
-(`campaigns/square_robustness` has to be in the repository on HoreKA2 first: commit and push it and `git pull` there, or `rsync -a campaigns/square_robustness/ <login>:$HST_ROOT/campaigns/square_robustness/`.)  The last two commands end with `OK`.
+(Both campaign folders are in the repository, on `origin/main`: `git pull` on HoreKA2 brings them; `rsync -a campaigns/square_robustness/ <login>:$HST_ROOT/campaigns/square_robustness/` only for edits that are not pushed.)  The last two commands end with `OK`.
 
 **1.5 Compare with your in-progress square-box deck.**  The values the document marks "to confirm" are `nx ny nz`, `cflmax`, `dt_stat`, `amplitude`, `kpeak`:
 
@@ -306,7 +307,7 @@ To express the manifest's `est_wall_h` in H100 hours instead of A100 hours, set 
 
 ### After the device-memory fix and the merge of 2026-11-25
 
-The estimates above were made with binaries from before the fix (the H100 timing is from a build of 19 Nov).  What changed in `production_filter` (`f4f2e69` leak fix, `d4ee453` merge of the selective lift-up/Orr switches):
+The estimates above were made with binaries from before the fix (the H100 timing is from a build of 19 Nov).  What changed on the branch `production_filter` (merged into `main` on 2026-11-30; `f4f2e69` leak fix, `d4ee453` merge of the selective lift-up/Orr switches):
 
 * **Memory: the per-point figure stands, the leak is on top.**  The old binary leaked about 27 KiB of device memory per step per rank (extrapolated from 1500 steps on a small GPU): 7.8 GiB over the 304 000 steps of a baseline-box run, 11.7 GiB for `1e` (456 000 steps), 13.2 GiB for `3b` (512 000 steps) - on top of the footprint below, for every binary built before 2026-11-25.
   The footprint itself (`est_mem_gb`, 0.30 GB per million of 4 nx ny nz) is the measured peak of `examples/bench_1024.in` (nx = nz = 511, ny = 1024: 39.3 GB on each of 8 A100s = 314 GB for 1070 million points = 0.294 GB per million, FINDINGS.md "Scaling").  That run has 20 steps (the other benchmark decks 5-20),
@@ -400,7 +401,7 @@ against the neighbouring bins of a Welch estimate (segments of 100 time units, h
 Tested without a cluster: the manifest against the document (identical in mesh, seeds, lengths, re, S, s2, gpus; only `1a-H3`'s cost estimate differs),
 every deck (`check.py`), one step of the CPU build for nine of the decks (all grids up to 3b-H45; 3b-B and 1e were not run), `horeka2_runs.slurm` with
 stub `mpirun`/`sbatch`/`squeue`/`nvidia-smi` (single-GPU runs, a four-GPU run, two runs of two GPUs, `wall_max` chaining with the GRES string, `STOP`),
-`submit.py` with a stub `sbatch` (plan, gates, double submission, test mode).  Also tested with stubs: the architecture check of `horeka2_runs.slurm` (script and matching ELF accepted, an x86 ELF on a pretended aarch64 node refused).  `compile-horeka2.sh` ran with stub `sbatch`, `nvidia-smi`, `make`, `mpirun` (all three GPU targets in parallel, `--status` with a stale build, the `.old` swap, a B200 job landing on an H100 node, a failing make that leaves the old binary, `--local b200` on x86, `--dev`, `--no-wait`); the real compile on any node has not run.  Not tested: any of it on HoreKA2, the speed of these grids (the H100 numbers above are those of the 15 x 2 x 5 grid; H200 and B200 are
+`submit.py` with a stub `sbatch` (plan, gates, double submission, test mode).  Also tested with stubs: the architecture check of `horeka2_runs.slurm` (script and matching ELF accepted, an x86 ELF on a pretended aarch64 node refused).  `compile-horeka2.sh` ran with stub `sbatch`, `nvidia-smi`, `make`, `mpirun` (all three GPU targets in parallel, `--status` with a stale build, the `.old` swap, a B200 job landing on an H100 node, a failing make that leaves the old binary, `--local b200` on x86, `--dev`, `--no-wait`); the real compile on any node has not run.  Checked on 2026-11-30 against the single `main` (`d031197`): a CPU build of `main` and one of the campaign's commit `3337284`, deck `1a-H3-t30` for 6 steps at `dt_stat = 0.01`, give byte-identical `Runtimedata`, `variances_runtime.dat`, `production_runtime.dat`, `split_runtime.dat` and `Dati.cart.out`: the wide-strip damping mask and `prod_orr_set` of the merge are off in these decks (`damping_families.dat` is written only with the damping on), so decks and `analyse.py` needed no change.  Not tested: any of it on HoreKA2, the speed of these grids (the H100 numbers above are those of the 15 x 2 x 5 grid; H200 and B200 are
 estimates), the multi-GPU run (NCCL with the filter), the memory estimates (`est_mem_gb` scales the document's two numbers).  HoreKA2 runs no jobs between 2026-11-20 and about 4-7 December.
 
 ## Facts from the HoreKA2 documentation that the plan relies on (read 25 Nov 2026, docs.nhr.kit.edu)
