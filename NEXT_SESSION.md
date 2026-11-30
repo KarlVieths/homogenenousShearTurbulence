@@ -2,7 +2,26 @@
 
 Copy the block at the end as the opening message of the next session.
 
-## Session 18 (2026-11-30): one main
+## Session 19 (2026-11-30): the lift-up / Orr switch moved to the branch `selective-lu-orr`
+
+- `main` is the core engine, the large-scale damping (`&damping`, with the wide-strip mask) and the
+  production filter (`&production`: `prod_kc`, `prod_edge`).  The selective lift-up / Orr switch is on
+  the branch `selective-lu-orr`: `prod_lu`, `prod_orr`, `prod_lu_start`, `prod_orr_start`, `prod_orr_set`,
+  `statistics/split_runtime.dat` (energy split toroidal / poloidal, `P_LU`, `P_Orr`),
+  `doc.production/selective_lu_orr.md`, the tests, decks and references of the split and of the Orr set,
+  `campaigns/orr_set`, `post/python/tools/ensemble.py`.
+- The branch is `main` plus exactly that feature: `main` has one commit that removes it (a revert of
+  1b74f89, 5f995f7 and 8ffb61c), and the branch is that commit reverted again.  `git merge
+  selective-lu-orr` brings the feature back into `main` cleanly, as long as the two are merged from time to
+  time; a plain `git revert` of the removal commit does the same.
+- Kept on `main` on purpose: the regression deck `small_prod` (its reference is the filter alone, made before
+  the weights existed; the deck no longer sets `prod_lu`, `prod_orr`), `compile-test_istm.sh` (the subshell
+  version), the oscillating-S2 Kelvin test with the filter.
+- Dropped with the switch: the stray tracked `statistics/Runtimedata` (a run output that came in with the
+  switch).  The dated measurement notes in `campaigns/square_robustness/README.md` (lines about the merged
+  code, `split_runtime.dat`) describe the code of that day and were left as they are.
+
+## Session 18 (2026-11-30): one main  (its lift-up / Orr part moved to a branch in session 19)
 
 - `production_filter` is merged into `main`; there is one branch.  Every model is a namelist group of its
   own and off by default: `&damping` (with the wide-strip mask `damp_rw`, `damp_delta`), `&production`
