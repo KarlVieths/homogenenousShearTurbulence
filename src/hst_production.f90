@@ -27,6 +27,11 @@
 ! substeps never see a jump, the order in time is kept).  The default
 ! start time, -huge, is 'from the start of the run'.
 !
+! prod_orr_set restricts the Orr weight to a set of columns (selective_lu_orr.md, section 10): 'all'
+! (as before), '2d' (the 2D modes, kz = 0 and kx /= 0, get prod_orr G, every other column G alone) or
+! 'non2d' (every column but those).  The set is part of the weights (fill_weights), so it survives a
+! switch time.
+!
 ! Diagnostics (hst_stats, statistics/production_runtime.dat): the
 ! variances and the dissipation of the unforced range (weight 1 - G) and
 ! the G-weighted shear stresses, which are the production.
@@ -63,10 +68,43 @@ contains
     end if
   end function in_effect
 
-  ! glu and gorr on the host for the state (lu_in, orr_in): prod_lu G or G alone, prod_orr G or G alone.
+  ! .true. when the Orr weight prod_orr applies to the column (ix, iz) (prod_orr_set): 'all' every column; '2d' the 2D modes,
+  ! kz = 0 and kx /= 0; 'non2d' every other column.  ix is the global x index of the column (nx0:nxN are global indices), the
+  ! wavenumbers are those that gprod and the equations use, so that the (0,0) column and kz = 0 are decided by the values and not by
+  ! the position in the array.
+  logical function in_orr_set(ix, iz)
+    integer(C_INT), intent(in) :: ix, iz
+    logical :: in2d
+    in2d = (beta0*iz == 0.0d0) .and. (alfa0*ix /= 0.0d0)
+    select case (trim(prod_orr_set))
+    case ('2d')
+      in_orr_set = in2d
+    case ('non2d')
+      in_orr_set = .not. in2d
+    case default
+      in_orr_set = .true.
+    end select
+  end function in_orr_set
+
+  ! glu and gorr on the host for the state (lu_in, orr_in): prod_lu G or G alone, and for the Orr transfer prod_orr G or G alone
+  ! in the columns of the set (prod_orr_set) and G alone in the others.  Called at the set-up and at every switch time, so the set
+  ! survives a switch time.  The 'all' branch is the expression it always was (the weights at 1, or the sets with prod_orr = 1,
+  ! give the same bits: 1*G = G).
   subroutine fill_weights()
+    integer(C_INT) :: ix, iz
     glu = merge(prod_lu, 1.0d0, lu_in)*gprod
-    gorr = merge(prod_orr, 1.0d0, orr_in)*gprod
+    if (trim(prod_orr_set) == 'all') then
+      gorr = merge(prod_orr, 1.0d0, orr_in)*gprod
+    else
+      gorr = gprod
+      if (orr_in) then
+        do ix = nx0, nxN
+          do iz = -nz, nz
+            if (in_orr_set(ix, iz)) gorr(iz, ix) = prod_orr*gprod(iz, ix)
+          end do
+        end do
+      end if
+    end if
   end subroutine fill_weights
 
   ! The weights in effect at time t (the start of a step, or the time of a statistics row): rebuilt on the
@@ -109,8 +147,14 @@ contains
   ! follows the clock from there (hst calls it again once a restart has set the time).
   subroutine production_setup()
     integer(C_INT) :: ix, iz
-    integer :: cnt(3), ierr
-    real(C_DOUBLE) :: r, x
+    integer :: cnt(4), ierr, ncol_set
+    real(C_DOUBLE) :: r, x, w
+    select case (trim(prod_orr_set))
+    case ('all', '2d', 'non2d')
+    case default
+      print *, "ERROR: prod_orr_set must be 'all', '2d' or 'non2d', not '"//trim(prod_orr_set)//"'"
+      error stop 1
+    end select
     allocate (gprod(-nz:nz, nx0:nxN), glu(-nz:nz, nx0:nxN), gorr(-nz:nz, nx0:nxN))
     gprod = 1.0d0
     ncol_unforced = 0
@@ -132,23 +176,32 @@ contains
     lu_in = in_effect(time, prod_lu_start)
     orr_in = in_effect(time, prod_orr_start)
     call fill_weights()
-    ncol_lu = 0; ncol_orr = 0                  ! the columns the deck's weights weaken (once they are in effect)
+    ncol_lu = 0; ncol_orr = 0; ncol_set = 0    ! the columns the deck's weights weaken (once they are in effect)
     do ix = nx0, nxN
       do iz = -nz, nz
         if (ix == 0 .and. iz == 0) cycle
         if (prod_lu*gprod(iz, ix) < 1.0d0) ncol_lu = ncol_lu + 1
-        if (prod_orr*gprod(iz, ix) < 1.0d0) ncol_orr = ncol_orr + 1
+        w = gprod(iz, ix)
+        if (in_orr_set(ix, iz)) then
+          w = prod_orr*gprod(iz, ix)
+          ncol_set = ncol_set + 1
+        end if
+        if (w < 1.0d0) ncol_orr = ncol_orr + 1
       end do
     end do
     !$omp target enter data map(to: gprod, glu, gorr)
     if (has_terminal .and. production_active()) write (*, '(A,I0)') &
       '   production filter: columns with G < 1 on rank 0: ', ncol_unforced
-    ! the run header: the weights and the columns they weaken, over all ranks ((0,0) not counted)
-    cnt = [ncol_lu, ncol_orr, (2*nz + 1)*(nxN - nx0 + 1)]
-    call MPI_Allreduce(MPI_IN_PLACE, cnt, 3, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
+    ! the run header: the weights and the columns they weaken, over the ranks ((0,0) not counted)
+    cnt = [ncol_lu, ncol_orr, (2*nz + 1)*(nxN - nx0 + 1), ncol_set]
+    if (ipy /= 0) cnt = 0                        ! y slabs hold the same columns: count them on the first slab only
+    call MPI_Allreduce(MPI_IN_PLACE, cnt, 4, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
     if (has_terminal .and. (prod_lu /= 1.0d0 .or. prod_orr /= 1.0d0)) write (*, '(A,F8.4,A,I0,A,F8.4,A,I0,A,I0,A)') &
       '   production weights: lift-up', prod_lu, ': columns with weight < 1: ', cnt(1), ';  Orr transfer', prod_orr, &
       ': columns with weight < 1: ', cnt(2), '  (of ', cnt(3) - 1, ')'
+    if (has_terminal .and. trim(prod_orr_set) /= 'all') write (*, '(A,A,A,I0,A,I0,A)') &
+      '   Orr transfer set prod_orr_set = ', trim(prod_orr_set), ': columns in the set: ', cnt(4), ', with gorr < 1: ', cnt(2), &
+      '  ((0,0) not counted)'
   end subroutine production_setup
 
 end module hst_production

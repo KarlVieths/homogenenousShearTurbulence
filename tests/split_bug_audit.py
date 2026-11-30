@@ -78,6 +78,26 @@ KELVIN_BUGS.update({
     'B16_tolerance_none': ('a switch time is reached only for t >= ts exactly (no round-off tolerance)', [
         (SW, 'in_effect = t >= ts - 1.0d-9*max(1.0d0, abs(ts))', 'in_effect = t >= ts')]),
 })
+# the column-selective Orr weight (prod_orr_set, section 10): seen by the kelvin_orrset_* decks (the Kelvin test works the weight of
+# the mode out from the set by itself and compares it with the solver's after every step, on the device)
+KELVIN_BUGS.update({
+    'B17_set_on_kx': ('the 2D set built on kx = 0 instead of kz = 0', [
+        (SW, 'in2d = (beta0*iz == 0.0d0) .and. (alfa0*ix /= 0.0d0)', 'in2d = (alfa0*ix == 0.0d0) .and. (beta0*iz /= 0.0d0)')]),
+    'B18_sets_swapped': ("'2d' and 'non2d' swapped", [
+        (SW, "      in_orr_set = in2d\n    case ('non2d')\n      in_orr_set = .not. in2d", "      in_orr_set = .not. in2d\n    case ('non2d')\n      in_orr_set = in2d")]),
+    'B19_mask_on_glu': ('the set applied to glu instead of gorr', [
+        (SW, 'if (in_orr_set(ix, iz)) gorr(iz, ix) = prod_orr*gprod(iz, ix)', 'if (in_orr_set(ix, iz)) glu(iz, ix) = prod_orr*gprod(iz, ix)')]),
+    'B20_set_lost_at_switch': ('the switch time rebuilds the weights without the set', [
+        (SW, '    lu_in = lu_new; orr_in = orr_new\n    call fill_weights()',
+             '    lu_in = lu_new; orr_in = orr_new\n    glu = merge(prod_lu, 1.0d0, lu_in)*gprod\n    gorr = merge(prod_orr, 1.0d0, orr_in)*gprod')]),
+})
+# seen by the complementarity run of the sets (tests/orrset_complement.py, decks orrset_comp_2d.in and orrset_comp_non2d.in)
+COMP_BUGS = {
+    'S5_stats_orr_with_glu': ('gP_Orr summed with glu (the weight of the other mechanism: 1 where gorr is 0)', [
+        (ST, 'gorrp = gorrp + gorr(iz, ix)*po', 'gorrp = gorrp + glu(iz, ix)*po')]),
+    'S6_stats_orr_weight_all': ('gP_Orr summed with the 2D weight in every column (the set ignored by the statistics)', [
+        (ST, 'gorrp = gorrp + gorr(iz, ix)*po', 'gorrp = gorrp + gorr(0, ix)*po')]),
+}
 # seen by the budget run with switch times off the step grid (the log of hst and the statistics)
 SWITCH_RUN_BUGS = {
     'W1_clip_not_wired': ('hst does not cut its steps to end on the switch times', [
@@ -93,6 +113,11 @@ UNIT_BUGS = {
         (SW, '      if (in_effect(t, ts)) return\n      if (t + d', '      if (t + d')], 'test_production_switch'),
     'U3_clip_tolerance': ('the cut leaves the step ending 1e-8 short of the switch time', [
         (SW, 'clipped = ts - t', 'clipped = ts - t - 1.0d-8')], 'test_production_switch'),
+    'U5_all_rewritten': ("the 'all' branch written as 1 + mask (prod_orr - 1): the last bits of 0.3 G change", [
+        (SW, '      gorr = merge(prod_orr, 1.0d0, orr_in)*gprod\n    else',
+             '      gorr = (1.0d0 + merge(prod_orr - 1.0d0, 0.0d0, orr_in))*gprod\n    else')], 'test_orr_set'),
+    'U6_local_index': ('the 2D set decided from the index local to the rank (ix - nx0) instead of the wavenumber: 2 ranks', [
+        (SW, 'in2d = (beta0*iz == 0.0d0) .and. (alfa0*ix /= 0.0d0)', 'in2d = (beta0*iz == 0.0d0) .and. (ix - nx0 /= 0)')], 'test_orr_set', 2),
     'U4_stats_no_update': ('outstats does not bring the weights up to date', [
         (ST, '    call update_production_weights(time)       ! glu, gorr as in effect at this time (a row at a switch time shows the new ones)\n', '')],
         'test_split_stats'),
@@ -145,7 +170,7 @@ def run_deck(tree, deck):
 
 
 def kelvin_audit(tree, jobs):
-    decks = sorted(f for f in os.listdir(os.path.join(ROOT, 'tests', 'decks')) if f.startswith('kelvin_split_'))
+    decks = sorted(f for f in os.listdir(os.path.join(ROOT, 'tests', 'decks')) if f.startswith(('kelvin_split_', 'kelvin_orrset_')))
     with cf.ThreadPoolExecutor(jobs) as ex:
         return list(ex.map(lambda d: run_deck(tree, d), decks))
 
@@ -172,10 +197,26 @@ def budget_audit(tree, deck='split_budget_ny64.in', switches=()):
     return val / lim, q
 
 
-def unit_audit(tree, exe):
+def comp_audit(tree):
+    """The margin (error / 1e-12) of the identity of the complementarity runs, the larger of the two sets."""
+    spec = importlib.util.spec_from_file_location('orrset_complement', os.path.join(HERE, 'orrset_complement.py'))
+    oc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(oc)
+    worst = 0.0
+    for which in ('2d', 'non2d'):
+        work = tempfile.mkdtemp(prefix='comp_', dir=tree)
+        r = sh(['timeout', '300', 'mpirun', '-np', '1', os.path.join(tree, 'build', 'hst'),
+                os.path.join(ROOT, 'tests', 'decks', 'orrset_comp_%s.in' % which)], work, check=False)
+        if r.returncode != 0:
+            return float('inf')
+        worst = max(worst, oc.measure(work, which)[2] / 1e-12)
+    return worst
+
+
+def unit_audit(tree, exe, ranks=1):
     work = tempfile.mkdtemp(prefix='unit_', dir=tree)
     # a test that does not end (a planted bug can make a loop of the test stand still) has failed
-    r = sh(['timeout', '120', 'mpirun', '-np', '1', os.path.join(tree, 'build', exe), os.path.join(ROOT, 'tests', 'decks', 'pressure.in')], work, check=False)
+    r = sh(['timeout', '120', 'mpirun', '-np', str(ranks), os.path.join(tree, 'build', exe), os.path.join(ROOT, 'tests', 'decks', 'pressure.in')], work, check=False)
     return r.returncode != 0 or 'PASSED' not in r.stdout
 
 
@@ -227,11 +268,21 @@ def main():
                     status |= 1
                 print('| %s | %s | split_budget_switch | %s | %.1f | | %s |' % (name, desc, q, margin, verdict))
                 sys.stdout.flush()
-            for name, (desc, edits, exe) in UNIT_BUGS.items():
+            for name, (desc, edits) in COMP_BUGS.items():
                 if not pick(name):
                     continue
                 tree = build(name, edits, root)
-                failed = unit_audit(tree, exe)
+                margin = comp_audit(tree)
+                verdict = 'robust' if margin >= 10 else ('caught, fragile' if margin >= 1 else 'MISSED')
+                if margin < 10:
+                    status |= 1
+                print('| %s | %s | orrset_comp | gP_Orr identity | %.3g | | %s |' % (name, desc, margin, verdict))
+                sys.stdout.flush()
+            for name, (desc, edits, exe, *rk) in UNIT_BUGS.items():
+                if not pick(name):
+                    continue
+                tree = build(name, edits, root)
+                failed = unit_audit(tree, exe, rk[0] if rk else 1)
                 if not failed:
                     status |= 1
                 print('| %s | %s | %s | fails | | | %s |' % (name, desc, exe, 'robust (the test fails)' if failed else 'MISSED'))

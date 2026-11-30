@@ -1,0 +1,8 @@
+! Complementarity of the Orr set in a nonlinear run (selective_lu_orr.md, section 10; tests/orrset_complement.py): the filter off, S2 = 0,
+! prod_orr = 0 in every column but the 2D modes (prod_orr_set = 'non2d'): the weights are 1 for kz = 0, kx /= 0 and 0 for the others, so
+! gP_Orr = P_Orr(k_perp = 0) at every sample.
+&mesh  nx = 15, ny = 64, nz = 15, alfa0 = 2.0943951023931953, beta0 = 6.283185307179586, ly = 2.0 /
+&physics  re = 200.0, S = 1.0, linear = .false., exact_shift = .true. /
+&time_control  deltat = 0.002, cflmax = 0.0, t_max = 0.2, nstep = 100000, dt_stat = 0.01, dt_field = 1e9, dt_save = 1e9, time = 0.0, time_from_restart = .false. /
+&init  amplitude = 0.05, seed = 1, kpeak = 4.0 /
+&production  prod_kc = 0.0, prod_lu = 1.0, prod_orr = 0.0, prod_orr_set = 'non2d' /

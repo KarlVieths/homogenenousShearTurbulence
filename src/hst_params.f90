@@ -57,6 +57,9 @@ module hst_params
   ! the time from which each weight applies (selective_lu_orr.md, section 9): before it the mechanism acts with the filter weight G
   ! alone, from it with prod_lu G (prod_orr G).  The default -huge(1d0) is 'from the start of the run' (also after a restart).
   real(C_DOUBLE), save :: prod_lu_start, prod_orr_start
+  ! the columns the weight prod_orr applies to (selective_lu_orr.md, section 10): 'all'; '2d': the 2D modes, kz = 0 and kx /= 0 (the lab
+  ! frame, = k_perp = 0 only for S2 = 0), every other column keeps the weight G; 'non2d': every column but those (the 2D modes keep G).
+  character(len=16), save :: prod_orr_set
 
   !------------------------------------------------------- clock and I/O ----
   real(C_DOUBLE), save :: deltat, dt_fixed, cflmax, cfl = 0.0d0   ! dt_fixed: deck value, 0 = from cflmax

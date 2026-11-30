@@ -7,22 +7,22 @@ set -euo pipefail
 ##############################
 # COMPILE AND TEST FOR CPU
 ##############################
-#BUILD=${BUILD:-build-cpu}
-#RANKS=${RANKS:-4}
-#make BUILD="$BUILD"				    # CPU: gfortran + MPI + FFTW  -> build-cpu/hst
-#make test BUILD="$BUILD"
-#tests/run_tests.sh "$BUILD" "$RANKS"  # second argument: ranks
+( BUILD=${BUILD:-build-cpu}
+  RANKS=${RANKS:-4}
+  make BUILD="$BUILD"				    # CPU: gfortran + MPI + FFTW  -> build-cpu/hst
+  make test BUILD="$BUILD"
+  tests/run_tests.sh "$BUILD" "$RANKS" )  # second argument: ranks
 
 ##############################
 # COMPILE AND TEST FOR GPU
 # (single-GPU nodes)
 ##############################
-source env/istm.sh          	        # istmio2 / istmcorax / istmartemis
-BUILD=${BUILD:-build-gpu-artemis}
-RANKS=${RANKS:-1}
-make GPU=1 BUILD="$BUILD" 		    # GPU: nvfortran + cuFFT -> $BUILD/hst
-make test GPU=1 BUILD="$BUILD"		# the test programs, same build directory
-tests/run_tests.sh "$BUILD" "$RANKS"  # second argument: ranks
+( source env/istm.sh          	        # istmio2 / istmcorax / istmartemis
+  BUILD=${BUILD:-build-gpu-artemis}
+  RANKS=${RANKS:-1}
+  make GPU=1 BUILD="$BUILD" 		    # GPU: nvfortran + cuFFT -> $BUILD/hst
+  make test GPU=1 BUILD="$BUILD"		# the test programs, same build directory
+  tests/run_tests.sh "$BUILD" "$RANKS" )  # second argument: ranks
 
 ##############################
 # COMPILE AND TEST FOR GPU

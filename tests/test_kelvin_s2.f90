@@ -32,6 +32,10 @@
 ! order_fine_min > 0 for the finest pair alone (the others may still be
 ! outside the asymptotic range).
 !
+! The set of columns prod_orr applies to (prod_orr_set, selective_lu_orr.md section 10): 'all'; '2d', the 2D modes (kz = 0, kx /= 0);
+! 'non2d', every other column.  Outside the set the Orr weight of the column is G alone.  The mode's weight is worked out here from
+! its indices, and compared with the solver's after every step like the others.
+!
 ! Switch times (prod_lu_start, prod_orr_start): before them the weight of a mechanism is G alone, from
 ! them prod_lu G (prod_orr G), so that g_lu(t) and g_orr(t) are step functions and the mode is
 ! integrated piecewise: v = v0 E (k0^2/k_s^2)^p1 (k_s^2/k^2)^p2 after a switch of the Orr weight at
@@ -80,6 +84,7 @@ program test_kelvin_s2
   integer(C_INT) :: ix, iz
   real(C_DOUBLE) :: kx, kz, kh2, ky0q, k02, g_lu, g_orr, g_lu0, g_orr0, pa, pb, tsw, ks2, t0, dt0, fq
   integer :: nbad
+  logical :: in2d
   complex(C_DOUBLE_COMPLEX) :: v0, eta0
   integer :: nout, nper0, lev, ierr
   real(C_DOUBLE) :: err_prev, order, finest(6)
@@ -102,7 +107,13 @@ program test_kelvin_s2
   ky0q = 2.0d0*PI*iy_mode/ly
   ! the weights of the column from the deck: after the switch times prod_lu G, prod_orr G, before G alone
   g_lu0 = filter_g(sqrt(kh2)); g_orr0 = filter_g(sqrt(kh2))
-  g_lu = prod_lu*g_lu0; g_orr = prod_orr*g_orr0
+  ! prod_orr applies to the column only if it is in the set prod_orr_set (decided here from the mode's indices: the 2D modes are kz = 0,
+  ! kx /= 0): 'all' every mode, '2d' the 2D modes, 'non2d' the others; outside the set the Orr weight stays G alone
+  in2d = (iz_mode == 0 .and. ix_mode /= 0)
+  g_lu = prod_lu*g_lu0
+  g_orr = prod_orr*g_orr0
+  if (trim(prod_orr_set) == '2d' .and. .not. in2d) g_orr = g_orr0
+  if (trim(prod_orr_set) == 'non2d' .and. in2d) g_orr = g_orr0
   pa = 0.5d0*(1.0d0 + g_orr); pb = 0.5d0*(1.0d0 + g_orr0)
   weights_ok = .true.; nbad = 0
   if (trim(order_qty) /= 'v' .and. trim(order_qty) /= 'eta') error stop "order_qty must be 'v' or 'eta'"
@@ -133,6 +144,7 @@ program test_kelvin_s2
   if (has_terminal) then
     write (*, '(A,I0,A,I0,A,I0,A,F8.4,A,F8.4,A,F6.3,A,F6.3)') '   column (', ix, ',', iz, '), ky0 index ', iy_mode, &
       ', g_LU = ', g_lu, ', g_Orr = ', g_orr, ', S = ', S, ', |S2| <= ', abs(s2_amplitude) + abs(s2_mean)
+    if (trim(prod_orr_set) /= 'all') write (*, '(A,A,A,L1)') "   prod_orr_set = '", trim(prod_orr_set), "': the mode is a 2D mode: ", in2d
     write (*, '(A,F8.4,A,I0,A,F8.4,A,ES9.2)') '   to t = ', t0 + nout*dt_out, ' in ', nout, ' outputs of ', dt_out, &
       ', S2 period ', s2_period
     if (prod_lu_start > t0) write (*, '(A,F9.4,A,F8.4,A,F8.4)') '   lift-up weight from t = ', prod_lu_start, ': g_LU ', g_lu0, ' -> ', g_lu

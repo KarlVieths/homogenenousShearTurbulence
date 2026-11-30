@@ -94,6 +94,25 @@ run_s2 kelvin_split_sw_b_swapped_const.in x
 run_s2 kelvin_split_sw_a_early.in x
 run_s2 kelvin_split_sw_b_late.in x
 run_s2 kelvin_split_order_sw_b_eta.in
+# The column-selective Orr weight (prod_orr_set, selective_lu_orr.md, section 10): S2 = 0, prod_orr = 0 and 0.3, the sets '2d' (the
+# 2D modes, kz = 0 and kx /= 0) and 'non2d' (every other column), a 2D mode, an oblique mode and a streak mode (kx = 0, which has no
+# Orr transfer at S2 = 0 and must not care), and three decks in which the weight starts at t = 4 (the set must survive the switch).
+# Each table goes through kelvin_ref.py and through orrset_check.py, which works out the weight of the mode by the rule of the
+# specification and compares with reference_split.
+run_orrset() {   # run_orrset <deck>
+  run_s2 "$1" x
+  if python3 -c "import numpy, scipy" 2>/dev/null; then
+    PYTHONPATH="$here/tests" python3 "$here/tests/orrset_check.py" "$here/tests/decks/$1" "$work/${1%.in}.csv" | tail -1 | grep -q PASSED || { echo "    orrset_check.py FAILED for $1"; status=1; }
+  fi
+}
+for s in 2d non2d; do
+  for m in m2d oblique streak; do
+    for w in w0 w03; do run_orrset kelvin_orrset_${s}_${m}_${w}.in; done
+  done
+done
+run_orrset kelvin_orrset_2d_m2d_sw.in
+run_orrset kelvin_orrset_2d_oblique_sw.in
+run_orrset kelvin_orrset_non2d_m2d_sw.in
 # The energy budget of a nonlinear run with the weights, from statistics/split_runtime.dat and
 # Runtimedata (tests/split_budget.py): the identities to round-off, the budget to the residual of the
 # discretisation, which must fall with ny.  Each run in a directory of its own (the statistics
@@ -123,6 +142,30 @@ run_budget() {   # run_budget <ranks>
   python3 "$here/tests/split_budget.py" "$work/budgetsw" --margin 20 --tol 2e-3 --switch 0.2037 0.4511 || status=1
 }
 run_budget "$np"
+# The column-selective Orr weight in nonlinear runs (selective_lu_orr.md, section 10): in a run with S2 = 0, prod_orr = 0 and the
+# filter off the weights of the Orr transfer are complementary: gP_Orr = P_Orr - P_Orr(k_perp = 0) for '2d' and = P_Orr(k_perp = 0)
+# for 'non2d', at every sample (tests/orrset_complement.py); and the energy budget closes with '2d' and prod_orr = 0.5.
+hst_run() {   # hst_run <ranks> <directory> <deck>: hst in a directory of its own (the statistics files are appended to)
+  mkdir -p "$work/$2"; deck="$here/tests/decks/$3"; note=""
+  if [ "$1" -gt 1 ] && [ "$npy" -gt 1 ]; then
+    sed "s/&mesh /\&mesh npy = $npy, /" "$deck" > "$work/$2/hst.in"; deck="$work/$2/hst.in"; note=", npy = $npy"
+  fi
+  echo "--- hst on $1 rank(s), deck $3$note"
+  ( cd "$work/$2" && mpirun -np "$1" "$here/$build/hst" "$deck" > run.log 2>&1 ) || { echo "run failed, see $work/$2/run.log"; status=1; return 1; }
+}
+if python3 -c "import numpy" 2>/dev/null; then
+  for w in 2d non2d; do
+    hst_run "$np" orrset_comp_$w orrset_comp_$w.in && { echo "--- orrset_complement.py $w"; python3 "$here/tests/orrset_complement.py" "$work/orrset_comp_$w" $w || status=1; }
+  done
+  hst_run "$np" budget_orrset split_budget_orrset.in && { echo "--- split_budget.py: prod_orr_set = '2d', prod_orr = 0.5"; python3 "$here/tests/split_budget.py" "$work/budget_orrset" --margin 2 --tol 2e-3 || status=1; }
+else
+  echo "--- Orr-set nonlinear runs skipped: numpy not available"
+fi
+# a set that does not exist is refused
+echo "--- hst refuses prod_orr_set = 'xx'"
+{ cat "$here/tests/decks/small.in"; echo "&production prod_orr_set = 'xx' /"; } > "$work/bad_set.in"
+if mpirun -np 1 "$here/$build/hst" "$work/bad_set.in" > "$work/bad_set.log" 2>&1; then echo "FAILED: accepted"; status=1
+elif grep -q "prod_orr_set must be" "$work/bad_set.log"; then echo "refused, with the message: PASSED"; else echo "FAILED: stopped without the message"; status=1; fi
 run "$np" test_pressure pressure.in
 run "$np" test_taylorgreen pressure.in
 run 1     test_forcing pressure.in
@@ -130,6 +173,7 @@ run "$np" test_conservation pressure.in
 run "$np" test_stokes stokes.in
 run "$np" test_stats pressure.in
 run "$np" test_split_stats pressure.in      # split_runtime.dat against a reference summed the other way round (weights, k_par = 0, k_perp = 0)
+run "$np" test_orr_set pressure.in           # glu, gorr array by array: the set rule, the 'all' bits, '2d' + 'non2d', the set across a switch time, any number of ranks
 run 1     test_production_switch pressure.in   # update_production_weights, production_clip_dt: the weights in effect, the cut of the step
 rm -rf "$work"
 [ $status -eq 0 ] && echo "ALL PASSED" || echo "SOME FAILED"

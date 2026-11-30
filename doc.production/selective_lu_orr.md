@@ -13,7 +13,8 @@ With the defaults (`prod_lu = prod_orr = 1`) the code is the production filter a
 `prod_kc = 0` (`G = 1`), `prod_lu = 0` removes the lift-up everywhere (classical SS-HST otherwise),
 `prod_orr = 0` the Orr transfer.  The study this serves (switch-off runs from a saved field of the
 reference run, ensembles, spectral maps) is the run protocol of sections 6 and 7 below; what is
-implemented and tested is sections 1 to 5, the switch times of section 9, and the ensemble tool of 7.1.
+implemented and tested is sections 1 to 5, the switch times of section 9, the column set of the Orr weight of section 10, and the
+ensemble tool of 7.1.
 
 Numbering follows the implementation guide this was written from; the code refers to the sections
 below.
@@ -28,6 +29,7 @@ below.
 | `prod_orr` | `lambda_Orr`, weight of the Orr energy transfer | 1 |
 | `prod_lu_start` | time from which `prod_lu` applies (before it the lift-up has the weight `G` alone), section 9 | `-huge`: from the start |
 | `prod_orr_start` | the same for `prod_orr` | `-huge`: from the start |
+| `prod_orr_set` | the columns `prod_orr` applies to: `'all'`, `'2d'` (the 2D modes) or `'non2d'` (the others), section 10 | `'all'` |
 
 Values outside `[0, 1]` are accepted (negative reverses a transfer, above 1 amplifies it) with a
 warning.  The run header prints the weights when either differs from 1, and the number of columns
@@ -262,7 +264,7 @@ and are not made.
 
 ## 8. Extensions (not done)
 
-Band-shaped weights (replace the scalars in `production_setup`; the kernels do not change), a
+Band-shaped weights (replace the scalars in `fill_weights`, the place where `in_orr_set` of section 10 already makes the weight of a column depend on it; the kernels do not change), a
 ramp `lambda(t)` instead of the step of section 9 (the weights become scalars times `gprod` in the kernels,
 or `update_production_weights` is called at every stage), more than one switch of a mechanism, separate weights on the
 `S` and `S2` parts of each term, the Stokes layer (not combined with the weights).
@@ -373,3 +375,92 @@ times.  Margin = largest error / tolerance; the correct solver passes all 26 dec
   time, passes, since its weights are mapped after they are filled.  The full suite passes on the GPU
   (68 runs, `regression.sh`), as on the CPU, on one rank; the budget run of the switch deck gives the same
   numbers on 1, 2 and 4 ranks (residual 7.77e-4, log of the switch times identical).
+
+## 10. The Orr weight in a set of columns only: `prod_orr_set`
+
+Where does the deficit without the Orr transfer come from: from the 2D modes (`kz = 0`, `kx /= 0`, which
+have no lift-up when `S2 = 0` and are the pure Orr columns), or from the rest?  `prod_orr_set` in `&production`
+says which columns `prod_orr` applies to.
+
+| `prod_orr_set` | columns with the weight `prod_orr G` | the others |
+| --- | --- | --- |
+| `'all'` (default) | every column | |
+| `'2d'` | the 2D modes: `kz = 0` and `kx /= 0` (one column per `kx > 0`: `nx` of them) | `G` alone |
+| `'non2d'` | every other column (all the columns with `kz /= 0`; the `(0, 0)` column has no Orr term) | `G` alone |
+
+```fortran
+! no Orr transfer in the 2D modes only           ! no Orr transfer in all the other columns
+&production                                      &production
+  prod_kc = 0.0, prod_edge = 0.0                   prod_kc = 0.0, prod_edge = 0.0
+  prod_lu = 1.0, prod_orr = 0.0                    prod_lu = 1.0, prod_orr = 0.0
+  prod_orr_set = '2d'                              prod_orr_set = 'non2d'
+/                                                /
+```
+
+The input is case-insensitive; any other value stops the run with a message on every rank.  The sets are
+**the lab-frame `kz = 0`**, which is the set of the columns with `k_perp = 0` (`b = S kz - S2 kx = 0`) only for
+`S2 = 0`; with `prod_orr_set /= 'all'` and `S2 /= 0` the run header warns.  The `kx = 0` columns (streaks) have no
+Orr term at `S2 = 0` (`a = S kx + S2 kz = 0`), so the set does not matter for them then.  The header prints the set,
+the number of columns in it and the number of columns with `gorr < 1`, summed over the ranks, each column once (with
+y slabs, `npy > 1`, the slabs hold the same columns and only the first counts them; the header counts of the weights
+were doubled with `npy = 2` before this was found by `test_orr_set` on 4 ranks).
+
+**Where.**  `in_orr_set(ix, iz)` in `hst_production.f90` decides from the wavenumbers `alfa0*ix`, `beta0*iz` (`ix`
+is the global x index on every rank, `nx0:nxN` are global indices) and `fill_weights` builds `gorr`: `prod_orr*gprod`
+in the set (when the Orr weight is in effect), `gprod` outside; the `'all'` branch is the expression it was, so
+the weights at 1 and the sets at `prod_orr = 1` give the same bits.  `fill_weights` is also what
+`update_production_weights` calls at a switch time of section 9, so the set is **built there and not only in
+`production_setup`**: a set built once at the set-up would be lost at `prod_orr_start`.  The device copy is
+updated at every rebuild.  Changing `prod_orr_set` at a restart is as clean as changing the weights.
+
+### 10.1 Tests
+
+* **Kelvin modes** (`test_kelvin_s2`, 15 decks `kelvin_orrset_*`): `S2 = 0`, `prod_orr = 0` and 0.3, both sets, a 2D mode
+  `(1, 0)`, an oblique mode `(1, 1)` and a streak mode `(0, 1)`: the 2D mode follows `g_Orr = prod_orr` with `'2d'` and
+  `g_Orr = 1` with `'non2d'`, the oblique mode the other way round, the streak mode is the same in both.  Three more
+  decks have the Orr weight start at `t = 4` (`'2d'` with the 2D and with the oblique mode, `'non2d'` with the 2D mode:
+  the set must survive the switch).  The test works the weight of the mode out from the set by itself and compares
+  it with the solver's, on the device, after every step.  Errors 1e-9 to 1.5e-7 (tolerance 1e-5).
+  `tests/orrset_check.py` takes each table (and the deck) and works `g_Orr` out again by the rule of the specification, compares
+  with the table, and compares `v` and `eta` with `reference_split` of `kelvin_ref.py` (the `(v, eta, ky)` equations; `Mode.ode`
+  for the three switch decks): errors as above, and it checks that the deck can tell: with the other weight (1 in the set,
+  `prod_orr` outside it) the reference differs by 0.3 to 6, and for the streak mode the two references agree to 1e-12.
+* **Weights array by array** (`test_orr_set`, 1, 2 and 4 ranks): every column against the rule worked out from the indices, `==`
+  (the `'all'` branch is `prod_orr*G`, not `1 + mask (prod_orr - 1)`, whose last bit differs for 0.3), for 3 sets x 4 values of
+  `prod_orr` with a smooth filter, at the set-up and before and after a switch time; the sets at `prod_orr = 1` are `'all'` at
+  `prod_orr = 1` bit for bit; `'2d' + 'non2d' = (1 + prod_orr) G`; `glu` is untouched; the 2D set has `nx` columns over the ranks.
+* **Regression**: (a) old binary (`production_filter` 3337284, before the sets) against this one, `'all'`, for
+  `(prod_lu, prod_orr)` = (1, 1), (0, 1), (1, 0), (0.5, 0.3), (0.3, 0.7), (0, 0), with the filter on and off:
+  **GPU: the final fields are identical, byte for byte, in all 12** (`cmp`); CPU: 0 to 1.1e-14 relative, the level of two runs of
+  the old binary against each other (9.3e-15: `FFTW_MEASURE`).  (b) `'2d'` and `'non2d'` with `prod_orr = 1`, with and without the
+  lift-up weight, against `'all'` at `prod_orr = 1`: **GPU identical**, CPU 1.2e-14.  (c) `regression.sh` now has, besides the
+  five decks of before, `small_split_lu0` and `small_split_orr0` (references from the old binary), `small_prod_2d` and
+  `small_prod_non2d` (reference `small_prod.fld`, from the binary before the weights existed) and `small_orrset_2d` and
+  `small_orrset_non2d` (from this code, guarding later changes; they differ from `small_split` by 1.8e-2 and 1.1e-2, so the sets act).
+* **Complementarity in a nonlinear run** (`orrset_comp_2d.in`, `orrset_comp_non2d.in`: filter off, `S2 = 0`, `prod_orr = 0`,
+  15 x 64 x 15, 21 samples; `tests/orrset_complement.py`): from the columns of `split_runtime.dat`, `'2d'`: `gP_Orr = P_Orr - P_Orr(k_perp = 0)` to
+  9.1e-15 (relative to max `|P_Orr|`), `'non2d'`: `gP_Orr = P_Orr(k_perp = 0)` exactly (the same sum).  Both runs have a real 2D
+  transfer (`P_Orr(k_perp = 0)` is 0.34 and 2.1 of max `|P_Orr|`) and weights that act.
+* **Budget** (`split_budget_orrset.in`: the deck of section 5.3 with `'2d'`, `prod_orr = 0.5`, no weight on the lift-up, no filter,
+  `S2 = 0.3 + 0.5 sin(pi t)`, hence the warning): the identities to 3e-14, the budget residual 7.4e-4 (limit 2e-3); the unweighted budget
+  misses by 4.2 times more than the weighted one (limit 2: the weight acts only in `nx` columns).
+* `hst` refuses `prod_orr_set = 'xx'` with a message (a check in `run_tests.sh`).
+
+### 10.2 Seeded bugs
+
+`tests/split_bug_audit.py --only B17,B18,B19,B20,S5,S6,U5,U6` (now 41 Kelvin decks: the 26 of before and the 15 `kelvin_orrset_*`;
+the correct solver passes all 41).  The four of the specification, and the ones the design asked for:
+
+| bug | detected by | margin |
+| --- | --- | --- |
+| the 2D set built on `kx = 0` instead of `kz = 0` | 10 of 41 decks (`kelvin_orrset_2d_m2d_w0`: the 2D mode) | 4.8e6 |
+| `'2d'` and `'non2d'` swapped | 15 of 41 (the 2D and the oblique modes, `kelvin_orrset_2d_m2d_w0` first) | 4.8e6 |
+| the set applied to `glu` instead of `gorr` | 7 of 41 (the 2D mode: no lift-up there at `S2 = 0`, so `gorr = 1` shows alone) | 4.8e6 |
+| `gorr` rebuilt after the device map, no update (**GPU only**) | `kelvin_orrset_2d_m2d_w03` (error 3.0 in `v`, the weights check flags all 320 steps), `kelvin_orrset_non2d_oblique_w03` (0.93), `test_orr_set`; the decks whose mode is outside the affected columns, and `kelvin_split_a_mix_osc`, pass | |
+| the switch time rebuilds the weights without the set (the set built at the set-up only) | 2 of 41 (`kelvin_orrset_non2d_m2d_sw`, `2d_oblique_sw`) | 9.2e4 |
+| statistics: `gP_Orr` summed with `glu`, or with the 2D weight in every column | `orrset_complement.py` | 2.7e12 |
+| the `'all'` branch written as `1 + mask (prod_orr - 1)` | `test_orr_set` (`==`: the last bit of `0.3 G`); no Kelvin deck can see it | |
+| the 2D set decided from the local index `ix - nx0` | `test_orr_set` on 2 ranks (rank 1 starts at `nx0 = 8`) | |
+
+The fourth row is a build of the working tree with the set applied to the host array after the `target enter data`, run on the
+GTX 1650 (the CPU build, where the kernels read the host array, cannot see it).
