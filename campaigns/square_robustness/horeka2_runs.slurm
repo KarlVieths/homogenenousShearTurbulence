@@ -13,6 +13,10 @@
 #     by wall_max), STOPPED (see STOP) or FAILED (anything else) by an empty file of that name;
 #   * the INCOMPLETE runs are resubmitted by this script, up to MAXSEG jobs
 #     in a chain.  scancel the pending job to stop the chain.
+#   * ACTIVE_JOB in the run directory holds the id of the job that runs there; a job that finds the id of another job
+#     that is still in the queue skips that run (two jobs in one directory would corrupt it);
+#   * the job's Slurm comment lists its runs ("hst:<run>,<run>", set by submit.py, passed on to the chained job): submit.py
+#     and ../../run_campaign.sh use it to see which runs are in the queue, and so submit again only the ones that are not;
 #   * STOP: `touch runs/<id>/STOP` ends that run within a minute (SIGTERM to its mpirun, no restart
 #     file of its own: the last Dati.cart.out, up to dt_save = 100 old, stays) and marks it STOPPED;
 #     the other runs of the job go on.  For a run that has gone laminar (stage 3a).  To resume it
@@ -108,6 +112,12 @@ for r in $RUNS; do
   [ -f $d/hst.in ] || { echo "no deck $d/hst.in"; exit 1; }
   if [ -f $d/DONE ]; then echo "skip   $r (DONE)"; continue; fi
   if [ -f $d/STOPPED ]; then echo "skip   $r (STOPPED; remove STOP and STOPPED to resume)"; continue; fi
+  if [ -s $d/ACTIVE_JOB ]; then
+    other=$(cat $d/ACTIVE_JOB)
+    if [ "$other" != "$SLURM_JOB_ID" ] && [ -n "$(squeue -h -j "$other" -o %i 2>/dev/null)" ]; then
+      echo "skip   $r (job $other is running in it)"; continue
+    fi
+  fi
   sed -i "s/wall_max = [0-9.eE+-]*/wall_max = $wall/" $d/hst.in
   grep -q "wall_max = $wall" $d/hst.in || { echo "$d/hst.in has no 'wall_max = <value>'"; exit 1; }
   gl=$(IFS=,; echo "${vis[*]:$i:$RUN_GPUS}")
@@ -119,6 +129,7 @@ for r in $RUNS; do
     echo "GPU $gl: start  $r"
   fi
   rm -f $d/INCOMPLETE $d/FAILED
+  echo $SLURM_JOB_ID > $d/ACTIVE_JOB
   [ -f "$(dirname $EXE)/BUILD_INFO" ] && cp "$(dirname $EXE)/BUILD_INFO" $d/BUILD_INFO     # the commit and node of the binary of this run
   # exec: the subshell becomes the launcher, so its pid is the one the STOP watcher signals
   ( cd $d && CUDA_VISIBLE_DEVICES=$gl exec $LAUNCH $EXE hst.in > $log 2>&1 ) &
@@ -157,6 +168,7 @@ kill $wpid $mpid 2>/dev/null
 incomplete=
 for r in $started; do
   d=$CAMP/$r
+  rm -f $d/ACTIVE_JOB
   tmax=$(sed -n 's/^ *t_max *= *\([0-9.eE+-]*\).*/\1/p' $d/hst.in)
   tend=$(sed -n 's/.*end of run at time *\([0-9.eE+-]*\) after.*/\1/p' $d/$log)
   sps=$(grep -o '[0-9.]* s/step' $d/$log | tail -1)
@@ -176,9 +188,13 @@ if [ -n "$incomplete" ]; then
   if [ $SEG -ge $MAXSEG ]; then echo "MAXSEG = $MAXSEG segments reached: no resubmission"; exit 1; fi
   cd $CAMP
   gres=$(squeue -h -j $SLURM_JOB_ID -o %b | sed 's#^gres[/:]##'); [ -n "$gres" ] || gres=gpu:$ngpu
+  # the comment of the continuation lists its runs (the kind of comment, hst: or hst-test:, is kept)
+  kind=$(squeue -h -j $SLURM_JOB_ID -o %k | sed -n 's/^\(hst[a-z-]*\):.*/\1/p'); kind=${kind:-hst}
+  names=; for r in $incomplete; do names="$names,$(basename $r)"; done
+  mail=(); [ -n "${HST_MAIL_USER:-}" ] && mail=(--mail-user=$HST_MAIL_USER --mail-type=${HST_MAIL_TYPE:-FAIL})
   next=$(RUNS="${incomplete# }" SEG=$((SEG+1)) sbatch --parsable --export=ALL \
          --job-name=$SLURM_JOB_NAME --account=$SLURM_JOB_ACCOUNT --partition=$SLURM_JOB_PARTITION \
-         --gres=$gres --ntasks-per-node=${SLURM_NTASKS_PER_NODE:-$ngpu} \
+         --gres=$gres --ntasks-per-node=${SLURM_NTASKS_PER_NODE:-$ngpu} --comment="$kind:${names#,}" "${mail[@]}" \
          --time=$(squeue -h -j $SLURM_JOB_ID -o %l) $CAMP/horeka2_runs.slurm)
   echo "segment $((SEG+1)) submitted as job $next for:$incomplete"
 fi

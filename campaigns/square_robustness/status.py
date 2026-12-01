@@ -5,6 +5,7 @@
     ./status.py --stages 3a        # only these stages
     ./status.py --base test        # the test runs of ./submit.py --test
     ./status.py --baseline-q2 0.1  # q2 of the baseline (default: the mean of ../square_seed_ensemble/seed_ensemble.csv)
+    ./status.py --summary          # counts per stage: done, in a job (queued or running), idle (started, no job: ./run_campaign.sh resubmits), new, failed, stopped
     ./status.py --mem              # GPU memory of the jobs (logs/gpumem-*.log): start, last sample, growth per hour
     ./status.py --stop-laminar     # touch STOP in the stage-3a runs that the check flags (the job ends those runs, README)
 
@@ -53,8 +54,46 @@ def main():
     ap.add_argument('--manifest', default='manifest.csv')
     ap.add_argument('--baseline-q2', type=float, default=0.0)
     ap.add_argument('--stop-laminar', action='store_true')
+    ap.add_argument('--summary', action='store_true', help='counts per stage, including stage 0 (the seed ensemble)')
     ap.add_argument('--mem', action='store_true', help='summarise the GPU-memory logs of the jobs (a leak shows as growth)')
     a = ap.parse_args()
+    if a.summary:
+        from submit import active_runs, run_state, stage0_rows
+        manifest = list(csv.DictReader(open(os.path.join(HERE, a.manifest))))
+        rows = stage0_rows(manifest) + manifest
+        active = active_runs()
+        cols = ['done', 'in job', 'idle', 'new', 'failed', 'stopped']
+        table = {}
+        for r in rows:
+            d = os.path.join(HERE, 'runs', r['id']) if not r.get('rundir') else os.path.join(HERE, r['rundir'])
+            if not os.path.isdir(d):
+                continue
+            st = run_state(d)
+            if st in ('done', 'stopped'):
+                k = st
+            elif active is not None and os.path.basename(d) in active:
+                k = 'in job'
+            elif st == 'failed':
+                k = st
+            elif st in ('started', 'incomplete'):
+                k = 'idle'
+            else:
+                k = 'new'
+            table.setdefault(r['stage'], dict.fromkeys(cols, 0))[k] += 1
+        print(f"{'stage':6s} {'runs':>5s} " + ' '.join(f'{c:>7s}' for c in cols))
+        tot = dict.fromkeys(cols, 0)
+        for st in sorted(table):
+            print(f"{st:6s} {sum(table[st].values()):5d} " + ' '.join(f'{table[st][c]:7d}' for c in cols))
+            for c in cols:
+                tot[c] += table[st][c]
+        print(f"{'all':6s} {sum(tot.values()):5d} " + ' '.join(f'{tot[c]:7d}' for c in cols))
+        if active is None:
+            print('(squeue could not be asked: "in job" and "idle" are not told apart)')
+        if tot['idle']:
+            print('idle = started but in no pending or running job (a job died?): ./run_campaign.sh submits them again')
+        if tot['failed']:
+            print('failed: tail runs/<id>/run-*.log; ./run_campaign.sh --again retries them')
+        return
     if a.mem:
         import glob
         print(f"{'job log':32s} {'gpu':5s} {'samples':>7s} {'first MiB':>10s} {'last MiB':>9s} {'max MiB':>8s} {'growth MiB/h':>13s}")

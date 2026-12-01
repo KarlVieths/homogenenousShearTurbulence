@@ -26,7 +26,7 @@ square-box run at 30 deg is a fifth sample if its settings are identical
 | `template.in` | the deck with placeholders (the 15 x 2 x 5 campaign's deck with the square box) |
 | `make_runs.py` | writes `runs/*/hst.in`; the seeds, angle, filter and `AMPLITUDE` are at its top |
 | `horeka2_group.slurm` | the job: runs on one node, one per GPU (the script of `campaigns/horeka2_kc_scan`; header describes resume and chaining) |
-| `submit.sh` | `./submit.sh test` (8 minutes) or `./submit.sh` (the real job) |
+| `submit.sh` | `./submit.sh test` (8 minutes) or `./submit.sh` (the real job).  The one-command way is `../../run_campaign.sh --stages 0` (`--test`), which runs the same decks through the job script of `../square_robustness` (same markers `DONE`/`INCOMPLETE`/`FAILED`, same output in `runs/` and `test/`) and can be repeated safely; this script and `horeka2_group.slurm` stay as they were |
 | `check.sh` | `./check.sh decks` (only the seed differs), `./check.sh logs [test]` (seeds, first q2, s/step) |
 | `status.sh` | state, time reached, s/step of every run |
 | `analyse_seeds.py` | the analysis below |

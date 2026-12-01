@@ -14,7 +14,22 @@ See "Cost on HoreKA2" below; the A100 column of the stage table is the document'
 **Two things from the documentation (read 25 Nov 2026) change the plan, details at the end:** the B200 nodes are ARM (Grace) machines, so their binary must be built on a B200 node
 (`./compile-horeka2.sh` now builds each binary on the right kind of node), and HoreKA2 is shut down until about 4-7 December.
 
-**To run it, go to "How to run it: three steps"** (build and checks; stage 0; the rest).
+**To run it: two commands** (on a HoreKA2 login node, in the repository; settings once in `campaign.conf`: account, partition, workspace):
+
+```
+./build.sh              # one binary per GPU partition, each built and tested on a node of its kind; waits; exit status 0 only if all are good
+./run_campaign.sh       # checks, copies the two campaign folders to the workspace, shows the plan (jobs, limits, node-hours), asks once, queues all 34 runs
+```
+
+`./build.sh && ./run_campaign.sh --yes` leaves out the question.  After that nothing needs you until the jobs have run (chained continuations
+resume the long runs).  `./run_campaign.sh` is safe to run again at any time and is the repair: it submits only the runs that are neither finished, stopped,
+failed nor in a pending or running job (a node failure, a cancelled job or a continuation that could not be submitted leave runs that resume from their
+restart file; crashed runs wait for `--again`).  `./run_campaign.sh --status` counts the runs per stage; `--dry-run` shows the plan only; `--stages 0` queues
+stage 0 alone, to look at its analysis first; `--test` queues the 8-minute tests.  What stays with you: the decisions the plan puts between the stages (the
+question names them: the stage-0 analysis and the stage-1 review are skipped when everything is queued at once), the open items of step 1 below
+(deck against your in-progress deck, billing unit, speed factor), the analysis, and copying the results off the workspace (no backup).
+Not tested on HoreKA2 yet: the scripts were run here against a stand-in for Slurm (below, "What was tested here").
+"How to run it: three steps" is the same procedure by hand.
 
 **Stage 0 is not here**: it is the seed ensemble, `campaigns/square_seed_ensemble/` (its four runs are the document's
 `square_th30_s101` to `s104`; checked: mesh 168 x 165 x 252, L = 10.5 x 2 sqrt 3 x 10.5, re = 1000, S = cos 30 deg, s2 = sin 30 deg, e = 0.3,
@@ -42,8 +57,9 @@ input of the analysis here.  The baseline runs at 0, 15, 30 and 45 deg are those
 | `template.in`, `make_runs.py` | the deck template and the generator: `runs/<id>/hst.in` (an empty directory per run) |
 | `check.py` | the pre-launch check of the decks against the manifest, the seeds and the seed ensemble's deck |
 | `horeka2_runs.slurm` | the job: runs on one node, each on RUN_GPUS GPUs; resume, chaining, STOP file; refuses a binary of the wrong CPU architecture (header) |
-| `submit.py` | the plan and the submission: groups the runs into jobs, time limits, gates, `--test`, `--dry-run` |
-| `status.py` | state, t, s/step, q2 and the laminar check of every run |
+| `submit.py` | the plan and the submission: groups the runs into jobs (longest first, by wall time on the GPUs they get), time limits, gates, `--test`, `--dry-run`; stage 0 (`--stages 0`) is the seed ensemble; submits only what is not finished or queued (below) |
+| `status.py` | state, t, s/step, q2 and the laminar check of every run; `--summary` counts per stage |
+| `../../build.sh`, `../../run_campaign.sh`, `../../campaign.conf` | the two commands above and their settings (`../../campaign-lib.sh` is shared code) |
 | `analyse.py`, `hstlib.py` | the per-run statistics and the comparisons of the document (below) |
 
 ## How to run it: three steps
@@ -202,7 +218,7 @@ export HST_PARTITION=<gpu-h100|gpu-h200|gpu-b200>  F=<speed factor>
 squeue -u $USER ; ./status.py --stages 1a,1b,1c,1e
 ```
 
-Submitted runs are recorded in `logs/submitted.tsv` and not submitted twice (a failed run: fix it and add `--again`).  When they are `DONE`, the **review**:
+`submit.py` submits a run only if it is not `DONE`, `STOPPED` or in a pending or running job (every job carries its runs in its Slurm comment, `hst:<run>,<run>`, which `squeue -o %k` shows), so calling it again is safe; `FAILED` runs are skipped until `--again`.  `logs/submitted.tsv` is a history of the submissions.  When they are `DONE`, the **review**:
 
 ```
 python3 analyse.py --baseline <run dirs of the baseline box at 0, 15, 30, 45 deg>    # -> analysis/*.csv and the report
@@ -234,12 +250,12 @@ Finally `python3 analyse.py --baseline ...` again for the orientation, edge and 
 ### Rules
 
 * Look at `./status.py --mem` an hour into the first production job of each partition: the memory of every GPU must be flat (the fix of `f4f2e69` was verified on a small GPU with MPI transport only; NCCL and HoreKA2 are untested).
-* Never submit a run directory that another job is running in (`submit.py` guards its own submissions; look at `squeue` after any manual `sbatch`).
+* Never submit a run directory that another job is running in (`submit.py` guards its own submissions through the comment of the jobs, the job script through `ACTIVE_JOB` in the run directory; look at `squeue` after any manual `sbatch`, which has no comment and is invisible to the guard of `submit.py`).
 * Keep a run and its chained continuation on one partition (the job resubmits itself into it).
 * `--pack 1 --exact-gpus` (one job per run, only its GPU) is the cheap choice if the project is billed per GPU and up to four times as expensive per run if it is billed per node: decide after 1.7 ("Billing").  No `gpu-h200-8` (one node, the CUDA fault of `hkn1970`).
-* Thursdays 7-9 a.m. are a regular reboot window (the docs do not say whether HoreKA2 is included): after a Thursday morning look for runs that are `started` in `./status.py` with no job in `squeue` and resubmit them with `--again`.
+* Thursdays 7-9 a.m. are a regular reboot window (the docs do not say whether HoreKA2 is included): after a Thursday morning `./run_campaign.sh --status` shows them as `idle` (started, in no job) and `./run_campaign.sh` resubmits them.
 * Heavy work (analysis, long `rsync`/`tar`) is not for the login nodes: use `dev-cpu` jobs or your machine.  No AI agents on the login nodes.
-* A run goes wrong: `tail runs/<id>/run-*.log`; `FAILED` runs are retried with `./submit.py --ids <id> --again --ack ...` (resumes from `Dati.cart.out` if there is one).
+* A run goes wrong: `tail runs/<id>/run-*.log`; `FAILED` runs are retried with `./run_campaign.sh --again` or `./submit.py --ids <id> --again --ack ...` (resumes from `Dati.cart.out` if there is one).
 
 ## Cost on HoreKA2 (H100, H200, B200)
 
@@ -400,7 +416,8 @@ against the neighbouring bins of a Welch estimate (segments of 100 time units, h
 Tested without a cluster: the manifest against the document (identical in mesh, seeds, lengths, re, S, s2, gpus; only `1a-H3`'s cost estimate differs),
 every deck (`check.py`), one step of the CPU build for nine of the decks (all grids up to 3b-H45; 3b-B and 1e were not run), `horeka2_runs.slurm` with
 stub `mpirun`/`sbatch`/`squeue`/`nvidia-smi` (single-GPU runs, a four-GPU run, two runs of two GPUs, `wall_max` chaining with the GRES string, `STOP`),
-`submit.py` with a stub `sbatch` (plan, gates, double submission, test mode).  Also tested with stubs: the architecture check of `horeka2_runs.slurm` (script and matching ELF accepted, an x86 ELF on a pretended aarch64 node refused).  `compile-horeka2.sh` ran with stub `sbatch`, `nvidia-smi`, `make`, `mpirun` (all three GPU targets in parallel, `--status` with a stale build, the `.old` swap, a B200 job landing on an H100 node, a failing make that leaves the old binary, `--local b200` on x86, `--dev`, `--no-wait`); the real compile on any node has not run.  Checked on 2026-11-30 against `main` (`2195fe5`): a CPU build of `main` and one of the campaign's commit `3337284`, deck `1a-H3-t30` for 6 steps at `dt_stat = 0.01`, give byte-identical `Runtimedata`, `variances_runtime.dat`, `production_runtime.dat` and `Dati.cart.out` (`main` writes no `split_runtime.dat`; the damping masks are off in these decks), so decks and `analyse.py` needed no change; the repository's `hst.in`, the smoke-test deck of `compile-horeka2.sh`, also runs on that build (3 steps).  Not tested: any of it on HoreKA2, the speed of these grids (the H100 numbers above are those of the 15 x 2 x 5 grid; H200 and B200 are
+`submit.py` with a stub `sbatch` (plan, gates, double submission, test mode).
+The two-command flow (`build.sh`, `run_campaign.sh`, 2026-12-01) was run against a stand-in for Slurm (`sbatch`, `squeue`, `scancel`, `nvidia-smi`, a fake `mpirun` and `hst`, the real job script and the real `submit.py`) in a clone of the repository: the plan and the single question (also through a pseudo-terminal), the preflight refusals (no workspace, no binary, no `BUILD_INFO`, a binary from before `f4f2e69`, an unmapped partition), stage 0 through the shared job script, a full submission of 34 runs in 9 jobs, a second call (submits nothing), jobs that finish, stop at the wall clock and chain (comment and mail settings handed on), crash (the runs are `FAILED`, skipped, retried with `--again`), are cancelled or die (their runs are submitted again), a stale and a live `ACTIVE_JOB`, `squeue` refusing to answer (a real submission stops), one `sbatch` failing (the others go through, exit status 1), two calls at once (the second refused), `--stages`, `--test` (stage 0 in the seed folder's own `test/`), `PACK=gpu`, `GPUS_3B=manifest`, `build.sh` (devices and partitions from `campaign.conf`, `--no-wait`, refusal of a checkout without the leak fix; the build jobs themselves need a GPU node and ran earlier only against stubs).  Not tested: any of it on HoreKA2: that `sbatch --comment` and `squeue -o %k` behave as in the documentation, `ws_find`, a comma-separated `--partition`, `flock` on the workspace file system, and still `sbatch` from a compute node (the chain; the repair by `run_campaign.sh` covers a chain that does not work).  The plan also changed: runs are now sorted by their wall time on the GPUs they get, not by the manifest's `est_wall_h` (a 3b-B run on one GPU takes three times the manifest's value), which lowers the one-GPU plan of stages 1a-3b from 241 to 200 node-hours at speed 1.  Also tested with stubs: the architecture check of `horeka2_runs.slurm` (script and matching ELF accepted, an x86 ELF on a pretended aarch64 node refused).  `compile-horeka2.sh` ran with stub `sbatch`, `nvidia-smi`, `make`, `mpirun` (all three GPU targets in parallel, `--status` with a stale build, the `.old` swap, a B200 job landing on an H100 node, a failing make that leaves the old binary, `--local b200` on x86, `--dev`, `--no-wait`); the real compile on any node has not run.  Checked on 2026-11-30 against `main` (`2195fe5`): a CPU build of `main` and one of the campaign's commit `3337284`, deck `1a-H3-t30` for 6 steps at `dt_stat = 0.01`, give byte-identical `Runtimedata`, `variances_runtime.dat`, `production_runtime.dat` and `Dati.cart.out` (`main` writes no `split_runtime.dat`; the damping masks are off in these decks), so decks and `analyse.py` needed no change; the repository's `hst.in`, the smoke-test deck of `compile-horeka2.sh`, also runs on that build (3 steps).  Not tested: any of it on HoreKA2, the speed of these grids (the H100 numbers above are those of the 15 x 2 x 5 grid; H200 and B200 are
 estimates), the multi-GPU run (NCCL with the filter), the memory estimates (`est_mem_gb` scales the document's two numbers).  HoreKA2 runs no jobs between 2026-11-20 and about 4-7 December.
 
 ## Facts from the HoreKA2 documentation that the plan relies on (read 25 Nov 2026, docs.nhr.kit.edu)

@@ -2,6 +2,21 @@
 
 Copy the block at the end as the opening message of the next session.
 
+## Session 20 (2026-12-01): HoreKA2 pipeline in two commands (not committed yet)
+
+- `./build.sh` (builds the binary of every GPU partition of `campaign.conf` on a node of its kind: a wrapper of
+  `compile-horeka2.sh`, refuses a checkout without `f4f2e69`) and `./run_campaign.sh` (preflight, copies the two
+  campaign folders to the workspace, plan, one question, submits stage 0 and stages 1a-3b; `--dry-run --yes --stages
+  --status --test --again`; idempotent, it is also the repair); shared code `campaign-lib.sh`.  Details and the
+  list of what was and was not tested: `campaigns/square_robustness/README.md`, top and "What was tested here".
+- `campaigns/square_robustness/submit.py`: stage 0 (seed ensemble) as `--stages 0`; a run is submitted unless DONE,
+  STOPPED, FAILED (`--again`) or in a pending/running job (the job's Slurm comment `hst:<run>,...`); `--gpus-for
+  STAGE=G`; runs sorted by wall time on the GPUs they get (was: the manifest's `est_wall_h`, which put a 3b-B run on
+  one GPU in a job with short runs); `status.py --summary`; `horeka2_runs.slurm`: `ACTIVE_JOB` guard, comment and
+  mail passed to the chained job.  No change under `src/`: no test suite re-run.
+- Nothing of it has run on HoreKA2.  Open: the settings of `campaign.conf` (partition, `SPEED`, `PACK`, `GPUS_3B`), the
+  items of README step 1 (deck against the in-progress deck, billing, speed factor, chain).
+
 ## Session 19 (2026-11-30): the lift-up / Orr switch moved to the branch `selective-lu-orr`
 
 - `main` is the core engine, the large-scale damping (`&damping`, with the wide-strip mask) and the
