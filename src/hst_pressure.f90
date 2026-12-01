@@ -1,12 +1,20 @@
 ! Pressure, computed online at snapshot times.
 !
 ! The fluctuation pressure in the mean shear U = S y satisfies, per mode,
-!   (D2 - k2 D0) p = D0 [ alfa^2 uu + beta^2 ww + 2 alfa beta uw - 2 (S i alfa + S2 i beta) v ]
+!   (D2 - k2 D0) p = D0 [ alfa^2 uu + beta^2 ww + 2 alfa beta uw - (1 + G) (S i alfa + S2 i beta) v ]
 !                    - D2 vv - 2 i alfa D1 uv - 2 i beta D1 vw
-! (the D0-weighted form of  lap p = -d_i d_j (u_i u_j) - 2 S dv/dx), with
+! (the D0-weighted form of  lap p = -d_i d_j (u_i u_j) - (1 + G) S dv/dx), with
 ! the same shear-periodic wrap as the velocity, solved by the cyclic line
 ! solver.  The (0,0) mode is singular: p_00 = -<vv>_xz + const, with the
 ! constant fixed by zero mean.
+!
+! G = gprod is the production filter of the column (hst_production; 1 when
+! the filter is off, which gives the usual -2 S dv/dx).  The rapid source has
+! two halves: S dv/dx from the divergence of the mean-shear advection
+! U du_i/dx, which acts on every mode, and G S dv/dx from the divergence of
+! the production G S v e_x, which the filter scales.  This is the pressure of
+! the filtered momentum equations: eliminating it from the v equation gives
+! the -(1 - G) (i alfa S + i beta S2) D1 v term of hst_equations.
 !
 ! The six products are the ones the solver forms every substep; here they
 ! are formed once more on the freshly solved field.  The result goes to
@@ -31,7 +39,7 @@ contains
 
   ! p (layout of one component of V, on the device) from the current V,
   ! whose ghost rows must be filled.  Uses the products buffers and
-  ! rhs(:, :, :, 1) for the right-hand side.
+  ! rhs(:, :, :, 1) for the right-hand side.  Needs gprod (production_setup).
   subroutine compute_pressure(p)
     complex(C_DOUBLE_COMPLEX), intent(inout) :: p(ny0 - 2:, -nz:, nx0:)
     integer(C_INT) :: g, ip, m, ix, iy, iz, j
@@ -45,7 +53,7 @@ contains
       call build_products(g)
       call products_to_spectral()
       !$omp target teams distribute parallel do collapse(3) default(none) &
-      !$omp shared(rhs, VVdz, V, der, izd, ialfa, ibeta, S, s2now, g, nx0, nxN, nz, ny0, nyN) &
+      !$omp shared(rhs, VVdz, V, der, izd, ialfa, ibeta, gprod, S, s2now, g, nx0, nxN, nz, ny0, nyN) &
       !$omp private(ix, iy, iz, j, ip, m, d0, d1, d2, term)
       do ix = nx0, nxN
         do iz = -nz, nz
@@ -73,12 +81,12 @@ contains
                 term = -2.0d0*ialfa(ix)*ibeta(iz)*d0
               end select
               if (m == 1) then
-                ! first product: start the sum with the mean-shear term
+                ! first product: start the sum with the mean-shear term (advection + filtered production)
                 d0 = 0.0d0
                 do j = -2, 2
                   d0 = d0 + der(iy, 0, j)*V(iy + j, iz, ix, 2)
                 end do
-                rhs(iy, iz, ix, 1) = term - 2.0d0*(S*ialfa(ix) + s2now*ibeta(iz))*d0
+                rhs(iy, iz, ix, 1) = term - (1.0d0 + gprod(iz, ix))*(S*ialfa(ix) + s2now*ibeta(iz))*d0
               else
                 rhs(iy, iz, ix, 1) = rhs(iy, iz, ix, 1) + term
               end if

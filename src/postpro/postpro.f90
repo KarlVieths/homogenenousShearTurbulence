@@ -50,8 +50,11 @@
 ! above; it keeps the old behaviour as a stopgap (the plane means, the (0,0)
 ! column, are removed as in hst_stats, U(y), W(y) are the mean profiles and
 ! enter the production) and has not been revisited.
-! The pressure is recomputed from the velocity (hst_pressure),
-! so p_fields/ is not needed.  Everything else is the solver's: the file
+! The pressure is recomputed from the velocity (hst_pressure, with the
+! production filter G of the deck), so p_fields/ is not needed.  With the
+! filter on, prod below is still the unfiltered -<u_i v> dU_j/dy - ...: the
+! production of a column is G times its share, which these budgets do not
+! weight (not revisited).  Everything else is the solver's: the file
 ! reader, the shear-periodic ghost rows, the compact d/dy, the transforms to
 ! physical space.  The plane averages of products are sums over the
 ! dealiased physical grid (exact for a product of two fields, aliased by
@@ -72,6 +75,7 @@ program hst_postpro
   use hst_transforms
   use hst_io
   use hst_pressure
+  use hst_production, only: production_setup
   use hst_stokes, only: stokes_active
 
   implicit none
@@ -134,6 +138,7 @@ program hst_postpro
   call init_fft()
   call init_linsolve()
   call setup_derivatives()
+  call production_setup()              ! G of the deck's &production: the pressure of a filtered run depends on it
   if (has_terminal) print '(A,I0,A,I0,A,I0,A,I0,A,A,A,L1,A,L1,A,L1,A,A)', ' postpro: snapshots ', first, '..', last, &
     ' by ', step, ' on ', nproc, ' ranks; deck ', trim(deck), '; mean ', mean, ', stresses ', stresses, &
     ', spectra ', spectra, ', budgets ', trim(budgets)

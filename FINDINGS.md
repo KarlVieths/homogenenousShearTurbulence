@@ -127,7 +127,9 @@ the ghost rows and of the line-solve corners, now
 form; the exact-advection phase over a substep,
 `exp(-i (kx S dt + kz int S2 dt) y)` (both variants of `shear_shift`);
 the tilting term of eta, `(S2 i alfa - S i beta) D0 v`; and the rapid
-term of the pressure, `-2 (S i alfa + S2 i beta) v`.  `S2` and `gamma_y`
+term of the pressure, `-2 (S i alfa + S2 i beta) v` (with the production
+filter `-(1 + G) (...)`: the advection's half acts on every mode, the
+production's half is scaled by G; `hst_pressure.f90`, fixed 2026-12-01).  `S2` and `gamma_y`
 are written to `Runtimedata` and to the field headers.  One deliberate
 difference from `S2data.cpl`: there the carried explicit term of a
 substep is shifted with the displacement of the *previous* substep
