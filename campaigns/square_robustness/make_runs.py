@@ -5,17 +5,19 @@
     python3 make_runs.py --stages 1a,1b        # only these stages
     python3 make_runs.py --ids 1a-H3-t00 ...   # only these runs
     python3 make_runs.py --tmax 2000           # longer runs (every deck; stage 0 gave R >= 2 and the answer is longer runs)
-    python3 make_runs.py --init-q2 0.113       # amplitude per run such that the first q2 is 0.113 in every box
+    python3 make_runs.py --init-q2 0.393       # amplitude per run such that the first q2 is 0.393 (the baseline's) in every box
     python3 make_runs.py --dt-stat 0.01        # the denser statistics sampling of the earlier campaigns (check.py then flags the difference to the seed ensemble's deck)
 
 L, re, S and s2_amplitude, the mesh and the seed are those of manifest.csv (make_manifest.py writes it);
 the other values are the seed ensemble's: prod_kc = 2 pi/sqrt 3, cflmax 0.7, t_max 1400, dt_stat 0.1, dt_field 100,
 dt_save 100, amplitude 7e-4, kpeak 8 (see template.in).  dt_stat follows from the time scales of the flow
 (integral time 7, bursting 15-20 time units) and the analysis: README, "Sampling intervals".
-The first q2 of the random field is proportional to amplitude^2 Lx Lz and independent of Ly and Re
-(measured with the code's generator on the 83-249 mode boxes: q2_0 = Q2_PER_A2_AREA amplitude^2 Lx Lz, within 3 %):
-with the fixed amplitude it is 0.027 in the 3 lambda_c box and 0.25 in the 9 lambda_c box, against 0.113 in the
-baseline.  --init-q2 sets the amplitude per run to give the same first q2 everywhere.  A deck of a run that has already
+The first q2 = <u_i u_i> (per unit volume) of the random field is proportional to amplitude^2 Lx Ly Lz, the box
+volume (the generator gives every mode the same amplitude), and independent of Re (measured with the code's generator
+on 2026-12-01 in the boxes 3 x 2 x 3 and 6.06 x {1.5, 2, 3} x 6.06: q2_0 = Q2_PER_A2_VOL amplitude^2 Lx Ly Lz within
+3 %): with the fixed amplitude it is 0.094 in the 3 lambda_c box, 0.87 in the 9 lambda_c box, 0.29 and 0.59 at
+A_yc = 1.5 and 3, against 0.393 in the baseline.  --init-q2 sets the amplitude per run to give the same first q2
+everywhere.  A deck of a run that has already
 produced output (a log or a restart file) is not overwritten without --force: the job script edits it.
 """
 import argparse
@@ -26,7 +28,7 @@ import os
 
 KC = 2 * math.pi / math.sqrt(3)             # prod_kc, lambda_c = 2 pi/k_c = sqrt 3
 AMPLITUDE = 7.0e-4                          # &init amplitude (the seed ensemble's), per mode
-Q2_PER_A2_AREA = 2099.0                     # first q2 = this x amplitude^2 x Lx x Lz (kpeak 8; the 10.5 box: 0.1134 at 7e-4)
+Q2_PER_A2_VOL = 2099.0                      # first q2 = this x amplitude^2 x Lx x Ly x Lz (kpeak 8; the baseline box: 0.393 at 7e-4)
 KPEAK = 8.0
 CFL = 0.7
 T_MAX = 1400.0
@@ -61,7 +63,7 @@ def main():
             continue
         amp = a.amplitude
         if a.init_q2 > 0:
-            amp = math.sqrt(a.init_q2/(Q2_PER_A2_AREA*float(r['Lx'])*float(r['Lz'])))
+            amp = math.sqrt(a.init_q2/(Q2_PER_A2_VOL*float(r['Lx'])*float(r['Ly'])*float(r['Lz'])))
         text = template
         for key, val in {
             '@ID@': r['id'], '@STAGE@': r['stage'], '@THETA@': r['theta_deg'], '@EDGE@': r['e'],

@@ -22,10 +22,13 @@ square-box run at 30 deg) as a further sample.
 Writes seed_runs.csv (one row per run), seed_blocks.csv (SE against the block length) and
 seed_ensemble.csv (one row per quantity), and prints them.
 
-Conventions as in doc.production/assets/campaign/tools/analyse_small_box.py (hst_stats.f90):
-lab-frame second moments rotated into the shear frame e_par = (cos th, sin th) in (x, z);
-nu = 1/Re, ly, S, s2_amplitude from the run's deck; the files of a restarted run are
-appended, so a time that occurs twice keeps its last record.
+Units: the files of statistics/ are read as main writes them (hst_stats.f90, post/python/io.py):
+per unit volume, energy = <u_i u_i>/2, diss = nu <grad u : grad u>, variances uu vv ww uw.  A run
+of the old campaign binary (files in the run directory: box-height integrals, variances uu ww vv uw,
+dissipation without nu; production_filter.md section 5), e.g. an in-progress run given with --extra,
+is read in its own units (layout()).  Lab-frame second moments rotated into the shear frame
+e_par = (cos th, sin th) in (x, z); nu = 1/Re, ly, S, s2_amplitude from the run's deck; the files of
+a restarted run are appended, so a time that occurs twice keeps its last record.
 """
 import argparse, glob, io, math, os, re
 import numpy as np
@@ -53,8 +56,20 @@ def deckval(path, key):
     return float(m.group(1).replace('d', 'e').replace('D', 'e'))
 
 
+def layout(d):
+    """'main' (statistics/Runtimedata), 'campaign' (Runtimedata in the run directory) or None; ValueError if both."""
+    new = os.path.exists(os.path.join(d, 'statistics', 'Runtimedata'))
+    old = os.path.exists(os.path.join(d, 'Runtimedata'))
+    if new and old:
+        raise ValueError(f'{d} has statistics/Runtimedata and Runtimedata (two layouts, two units): read them apart')
+    return 'main' if new else ('campaign' if old else None)
+
+
 def load(d):
-    st = os.path.join(d, 'statistics')
+    lay = layout(d)
+    if lay is None:
+        raise OSError(f'{d}: no statistics/Runtimedata (nor Runtimedata)')
+    st = os.path.join(d, 'statistics') if lay == 'main' else d
     rt = loadtxt(os.path.join(st, 'Runtimedata'))
     var = loadtxt(os.path.join(st, 'variances_runtime.dat'))
     pf = loadtxt(os.path.join(st, 'production_runtime.dat'))
@@ -64,7 +79,7 @@ def load(d):
     for i in range(n - 1, -1, -1):                     # keep the last record of every time
         if rt[i, 0] < tmin - 1e-9:
             keep[i] = True; tmin = rt[i, 0]
-    return rt[keep], var[keep], pf[keep]
+    return rt[keep], var[keep], pf[keep], lay
 
 
 class Run:
@@ -77,18 +92,26 @@ class Run:
         self.theta = math.degrees(math.atan2(S2, S))
         self.seed = int(deckval(deck, 'seed'))
         self.done = os.path.exists(os.path.join(d, 'DONE'))
-        rt, var, pf = load(d)
+        rt, var, pf, self.layout = load(d)
         c, s = math.cos(math.radians(self.theta)), math.sin(math.radians(self.theta))
         ly = self.ly
-        uv, wv = 2*rt[:, 11]/ly, 2*rt[:, 12]/ly
-        uu, ww, vv, uw = var[:, 1]/ly, var[:, 2]/ly, var[:, 3]/ly, var[:, 4]/ly
+        if self.layout == 'main':          # per unit volume, nu in the dissipation, variances uu vv ww uw
+            q2, eps = 2*rt[:, 9], rt[:, 10]
+            uv, wv = rt[:, 11], rt[:, 12]
+            uu, vv, ww, uw = var[:, 1], var[:, 2], var[:, 3], var[:, 4]
+            q2low = pf[:, 2] + pf[:, 3] + pf[:, 4]
+        else:                              # campaign binary: box-height integrals, no nu, variances uu ww vv uw
+            q2, eps = 2*rt[:, 9]/ly, self.nu*2*rt[:, 10]/ly
+            uv, wv = 2*rt[:, 11]/ly, 2*rt[:, 12]/ly
+            uu, ww, vv, uw = var[:, 1]/ly, var[:, 2]/ly, var[:, 3]/ly, var[:, 4]/ly
+            q2low = 2*(pf[:, 2] + pf[:, 3] + pf[:, 4])/ly
         self.t = rt[:, 0]
         self.ser = dict(
-            q2=2*rt[:, 9]/ly, eps=self.nu*2*rt[:, 10]/ly,
+            q2=q2, eps=eps,
             upar_v=c*uv + s*wv, uperp_v=-s*uv + c*wv,
             upar2=c*c*uu + 2*c*s*uw + s*s*ww, uperp2=s*s*uu - 2*c*s*uw + c*c*ww, vv=vv,
             upar_uperp=c*s*(ww - uu) + (c*c - s*s)*uw,
-            elow=(pf[:, 2] + pf[:, 3] + pf[:, 4])/rt[:, 9])      # (1-G) <u_i u_i> / <u_i u_i>, both ly/2 <.>
+            elow=q2low/q2)                 # <(1-G) u_i u_i>/<u_i u_i>, the unforced share
 
     def derived(self, m, lf):
         q2, eps = m['q2'], m['eps']
@@ -175,6 +198,11 @@ def main():
             runs.append(Run(d))
         except (OSError, ValueError, IndexError) as e:
             print(f'{d}: not read ({e})')
+    old = [r.name for r in runs if r.layout == 'campaign']
+    if old:
+        print(f'note: {", ".join(old)} read in the layout of the old campaign binary (files in the run directory, box-height\n'
+              '      integrals, production_filter.md section 5), converted to the units of main; that binary left the (0,0)\n'
+              '      column out of the fluctuation: q2 is 0.1-0.3 % lower there than main would give in a filtered flow')
     out = []
     for r in runs:
         res, err = r.stats(a.transient, a.block, a.lf)

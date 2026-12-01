@@ -66,7 +66,7 @@ input of the analysis here.  The baseline runs at 0, 15, 30 and 45 deg are those
 
 | step | what | wall time | done when |
 |---|---|---|---|
-| 1. Build and initial checks | env and builds, both campaign folders on the workspace, offline checks, the 8-minute tests (stage 0 and the timing pilot), the billing and chain checks | 1-2 h plus queue | stage-0 test shows four distinct seeds and a first q2 of about 0.11; the pilot gives a speed factor; the billing unit is known and a chain works |
+| 1. Build and initial checks | env and builds, both campaign folders on the workspace, offline checks, the 8-minute tests (stage 0 and the timing pilot), the billing and chain checks | 1-2 h plus queue | stage-0 test shows four distinct seeds and a first q2 of about 0.39; the pilot gives a speed factor; the billing unit is known and a chain works |
 | 2. Stage 0 | the four seed runs, then their analysis | 8-11 h on an H100 | `seed_ensemble.csv` read; the number of seeds per point is decided |
 | 3. The rest | 3A: stages 1a, 1b, 1c, 1e; review; 3B: stages 1d, 2, 3a, 3b | days (cost: "Cost on HoreKA2") | `analyse.py` run on everything |
 
@@ -141,7 +141,7 @@ export HST_PARTITION=gpu-h100 HST_TEST_PARTITION=dev-gpu-h100
 
 # (a) stage 0: four runs, one node
 cd $WS/square_seed_ensemble && ./submit.sh test
-./check.sh logs test               # four distinct seeds, first q2 about 0.11 in all four
+./check.sh logs test               # four distinct seeds, first q2 about 0.39 in all four
 
 # (b) timing pilot of the robustness grids
 cd $WS/square_robustness
@@ -333,7 +333,7 @@ The estimates above were made with binaries from before the fix (the H100 timing
   was taken with the switch's diagnostic and does **not** describe `main`: the code from before it took 2.74 s/step at `dt_stat = 0.01` (a sample every 2-3 steps); with the diagnostic 2.84-2.90 s/step at 0.01 (4-6 % more), 2.68 at 0.1 and 2.77 at 0.5.
   So the 4-6 % extra at `dt_stat = 0.01` does not exist in `main`, and what `dt_stat = 0.1` saves there (below the 4-6 %) has not been re-measured; on a GPU the cost of a sample (a reduction and a host copy) may differ anyway: the pilot decides.  The speed factors and the costs above stand either way (they are the pilot's to confirm); the H100 figure of 446 GPU-hours "with the old 0.01" is void.
 * **Results are unchanged.**  Checked on 2026-11-30 against `main` (`2195fe5`): a CPU build of `main` and one of the campaign's commit `3337284` give byte-identical `Runtimedata`, `variances_runtime.dat`, `production_runtime.dat` and `Dati.cart.out` on deck `1a-H3-t30` (6 steps at `dt_stat = 0.01`, stdout identical apart from timings); the leak fix changed no result either.
-  So the in-progress baseline runs, made with an older binary, remain comparable, and `analyse.py` (it reads those three files) needs no change.  The damping masks that `main` has (`damp_rw`, `damp_delta`, `damping_families.dat`) are off in these decks.
+  So the in-progress baseline runs, made with an older binary, remain comparable (if that binary wrote `statistics/`; the old campaign binary's layout is read too: "Analysis", units).  The damping masks that `main` has (`damp_rw`, `damp_delta`, `damping_families.dat`) are off in these decks.
 
 ### Sampling intervals: `dt_stat = 0.1`, `dt_field = 100`
 
@@ -370,10 +370,12 @@ The plan (`./submit.py ... --dry-run --speed <factor>`) prints, per job, its nod
   `./submit.py --ids 3b-B-Rc6000-t00 3b-B-Rc6000-t30 --gpus 1` runs each on one GPU (58 h of wall time on an H100 in the central case, 45 h on an H200, 29 h on a B200 (estimates), against
   32 / 25 / 16 h on four GPUs) and needs neither the multi-rank launch nor the NCCL check; it is also cheaper, in node-hours and in GPU-hours (see above).  `submit.py` prints this note when it applies.
   The manifest keeps the document's four GPUs: the job is then `mpirun -np 4`, ranks = GPUs, and `3b` is gated on `--ack nccl` (the document: NCCL rerun with the filter, 2.5-3x faster than MPI's alltoall).
-* **First q2 and the amplitude.**  The decks use the seed decks' `amplitude = 7e-4` (as the document says).  The random field's first q2 is proportional to
-  amplitude^2 Lx Lz (measured with the code: 0.027 at A_h = 3, 0.062 at 4.5, 0.113 at 6.06, 0.25 at 9, 0.167 at 9 x 6), so the starts differ by a factor 9 in energy
-  between the boxes.  This matters little at Re_c = 3000 (the first 400 time units are discarded) but may at low Re_c.  `python3 make_runs.py --init-q2 0.113` sets the amplitude per
-  run to give the same first q2 everywhere; the default is the document's.
+* **First q2 and the amplitude.**  The decks use the seed decks' `amplitude = 7e-4` (as the document says).  The random field's first q2 = <u_i u_i> is proportional to
+  amplitude^2 Lx Ly Lz, the box volume (measured with the code on 2026-12-01: 0.094 at A_h = 3, 0.393 at 6.06, 0.29 and 0.59 at A_yc = 1.5 and 3; by the same law 0.22 at 4.5,
+  0.87 at 9, 0.58 at 9 x 6), so the starts differ by a factor 9 in energy between the boxes of stage 1a.  This matters little at Re_c = 3000 (the first 400 time units are
+  discarded) but may at low Re_c.  `python3 make_runs.py --init-q2 0.393` sets the amplitude per run to give the same first q2 everywhere; the default is the document's.
+  **Open:** the numbers here were 3.46 times lower until 2026-12-01 (q2/L_y, the units of an older binary: "Analysis", units); 7e-4 was chosen to start near the small box's
+  first q2 of 0.12 and starts the baseline at 0.393; 3.8e-4 would match the small box.  Decide it with the in-progress deck (step 1.5); it matters most for stage 3a.
 * **Cost model.**  `make_manifest.py` recomputes `est_wall_h` in the document's A100 hours (4.85 ns per point-step, dt = 0.0046/r, 4 nx ny nz points, four-GPU efficiency 0.74): it reproduces the
   document's numbers except `1a-H3` (2.8 h against 3.5 h; the small grid is less efficient).  HoreKA2 has no A100: use `--speed` (above), and recalibrate the constants at the top from the in-progress run, as the
   document asks, and rerun it (and `make_runs.py` only if the grid changed).
@@ -409,7 +411,21 @@ sigma_seed is the `sd` column of `../square_seed_ensemble/seed_ensemble.csv` (re
 `--inflate` multiplies the quoted errors by R where no sigma_seed applies.  The baseline is the runs given with `--baseline` plus the stage-0 runs (30 deg), found by their parameters.
 The decorrelation uses the column spectra rather than the 0.7 GB snapshots: it is the correlation of u_i u_i summed over components.  The resonance test is a power ratio
 against the neighbouring bins of a Welch estimate (segments of 100 time units, harmonics 1-4); a strong line also leaks into the bins next to it.
-`analyse.py` and `status.py` ran on synthetic runs only (correlated noise, an injected line, a decaying run); neither has seen output of the code.
+**Units of the run-time files (fixed 2026-12-01).**  Until then `hstlib.py`, `status.py`, `../square_seed_ensemble/analyse_seeds.py` and `check.sh` read `Runtimedata`,
+`variances_runtime.dat` and `production_runtime.dat` in the units of the old campaign binary of `doc.production` (box-height integrals, L_y/2 <.>, the dissipation without nu,
+variances in the order uu ww vv uw), copied from its `analyse_small_box.py`; `main` writes averages per unit volume, the dissipation with nu, variances uu vv ww uw
+(`hst_stats.f90`, `post/python/io.py`, `doc.production/production_filter.md` section 5).  The old reading gave q2/L_y, S* about Re_c/6 times too large, -<u_par v>/q2 and the
+unforced share twice too large, and v and w swapped.  The readers now take `statistics/` (`main`) in its own units, and a run directory with the files beside `hst.in` (the old
+campaign binary, e.g. an in-progress baseline run made with it) in the old ones, with a note (that binary also left the (0,0) column out: q2 0.1-0.3 % lower in filtered flows);
+a directory with both layouts is refused.  Checked on output of the code (seven short CPU runs of campaign decks with 16 x and z modes, the filter at 0 and 30 deg,
+2026-12-01): the energy budget d(q2/2)/dt = -S <G uv> - S2 <G vw> - eps closes through `hstlib.Run` to 0.04-0.3 % of the integrated eps (2-3 % in the 10.5 box at 0 deg
+with 16 modes, 0.4-0.6 % when those are 32 or 48: resolution, not units; the old reading misses it by factors of 3-500), S* is 5-7, <v^2> < <w^2>, the old and the new layout
+of the same run give the same series, and `analyse.py`, `analyse_seeds.py`, `status.py` and `check.sh logs` run on them.  Before that they had run on synthetic runs only (correlated noise, an injected line, a decaying run).
+
+**Pressure snapshots.**  `p_fields/pField<n>.fld` is the pressure of the filtered equations since 2026-12-01: the rapid source is -(1 + G)(S i alfa + S2 i beta) v (the
+advection's half on every mode, the production's half scaled by G, `hst_pressure.f90`).  Before, it was -2 (...) v in every column, so in the columns with G < 1 the rapid
+pressure of a filtered run was too large by up to a factor 2; the velocity was not affected.  Pressure files of filtered runs made with an older binary (the in-progress
+square-box runs) should be recomputed from the velocity (`build-*/postpro`, which uses the deck's `&production`); `post/cpl` (`compute_pressure`, budgets) does not know G.
 
 ## What was tested here, what was not
 

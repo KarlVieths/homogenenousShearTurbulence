@@ -4,7 +4,9 @@
     python3 analyse.py --baseline <square-box run at 0 deg> [<at 15, 30, 45 deg> ...] [--transient 400] [--block 50]
                        [--sigma ../square_seed_ensemble/seed_ensemble.csv] [--inflate]
 
-Needs numpy only; reads runs/<id>/ (statistics/ files) of every run that has them, and the baseline.
+Needs numpy only; reads runs/<id>/ (statistics/ files) of every run that has them, and the baseline.  A baseline run
+of the old campaign binary (its files in the run directory: box-height integrals, hstlib.layout) is read in its own
+units and named in a note.
 
 Baseline (the square box 10.5 x 2 sqrt 3 x 10.5, e = 0.3, Re_c = 3000): the runs given with --baseline (the in-progress
 square-box campaign, 0/15/30/45 deg) and the stage-0 runs of ../square_seed_ensemble/runs (30 deg), found by their
@@ -36,7 +38,7 @@ import re
 
 import numpy as np
 
-from hstlib import BLOCKS, LABEL, QUANT, Run, correlation, line_ratio, read_spectra
+from hstlib import BLOCKS, LABEL, QUANT, Run, correlation, layout, line_ratio, read_spectra
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOXQ = ['q2n', 'epsn', 'Sstar', 'Leps', 'b_par', 'b_v', 'b_perp', 'E_low']
@@ -102,7 +104,10 @@ def main():
 
     # --- the runs
     def have(d):
-        return os.path.exists(os.path.join(d, 'statistics', 'Runtimedata')) and os.path.exists(os.path.join(d, 'hst.in'))
+        try:
+            return layout(d) is not None and os.path.exists(os.path.join(d, 'hst.in'))
+        except ValueError as ex:
+            print(f'{d}: not read ({ex})'); return False
 
     entries, base_all = [], []
     for d in sorted(glob.glob(os.path.join(HERE, a.runs, '*'))):
@@ -121,6 +126,8 @@ def main():
     base_dirs = list(a.baseline) + ([d for d in glob.glob(os.path.join(a.stage0, '*'))] if a.stage0 else [])
     for d in base_dirs:
         if not have(d):
+            if a.baseline and d in a.baseline:
+                print(f'baseline {d}: no hst.in with statistics/Runtimedata (or Runtimedata): ignored')
             continue
         try:
             e = Entry(Run(d), '0', a)
@@ -134,6 +141,11 @@ def main():
         print('no run of the campaign has passed the transient yet'); return
     print(f'{len(entries)} runs, {len(base_all)} baseline runs (angles: '
           f'{sorted({round(b.run.theta, 1) for b in base_all})}), averages after t = {a.transient:g}, blocks of {a.block:g}\n')
+    old = [e.name for e in entries + base_all if e.run.layout == 'campaign']
+    if old:
+        print(f'note: {", ".join(old)} read in the layout of the old campaign binary (files in the run directory, box-height\n'
+              '      integrals, production_filter.md section 5), converted to the units of main; that binary left the (0,0)\n'
+              '      column out of the fluctuation: q2 is 0.1-0.3 % lower there than main would give in a filtered flow\n')
 
     def infl(q):
         return rfac.get(q, 1.0) if a.inflate else 1.0

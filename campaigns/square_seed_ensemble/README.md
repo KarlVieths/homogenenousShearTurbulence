@@ -47,7 +47,7 @@ square-box run at 30 deg is a fifth sample if its settings are identical
         ./submit.sh test
         ./check.sh logs test ; ./status.sh test ; grep -h s/step test/*/run-*.log | tail -4
 
-   `check.sh logs test` shows four distinct seeds and a first q2 of about 0.11 in all four.
+   `check.sh logs test` shows four distinct seeds and a first q2 of about 0.39 in all four.
 5. **Run**: `export TIME=12:00:00` (the default; at most the partition's 2 days), then `./submit.sh`.
    One job on one node with the four runs.  A run that the limit stops writes `Dati.cart.out`, is marked
    `INCOMPLETE` and the job submits a follow-up (up to 10 jobs; `scancel` the pending one to stop the chain).
@@ -65,11 +65,19 @@ with four runs per node, times 2.55 more points = 0.13 s/step, times about 270 0
 
 ## Initial field: `amplitude` is not the document's 0.003
 
-`amplitude` scales the random potential per mode, so q2 at t = 0 grows with the number of modes (q2 ~
-amplitude^2 x modes).  0.003 is the small box's value (q2 = 0.12 there).  For this box it gives a first q2
-of **2.1**, not about 0.1 (a run of the code's initial field, 2 steps on the CPU).  `AMPLITUDE = 7e-4` in
-`make_runs.py` gives **0.113** (0.1132-0.1137 for the four seeds).  The in-progress run's value was not
-available when this was written: use its amplitude instead if you want the same start, and rerun `make_runs.py`.
+`amplitude` scales the random potential per mode, so q2 = <u_i u_i> at t = 0 grows with the number of modes,
+i.e. with the box volume: q2 = 2099 amplitude^2 Lx Ly Lz at kpeak = 8 (the code's generator, measured on
+2026-12-01 in five boxes, within 3 %).  0.003 is the small box's value (q2 = 0.116 there, about its stationary
+value).  For this box it gives a first q2 of **7.3**.  `AMPLITUDE = 7e-4` in `make_runs.py` gives **0.393**
+(0.392-0.394 for the four seeds).
+
+**Open (2026-12-01):** until then this section said 2.1 and 0.113.  Those numbers were q2/L_y: the scripts read
+`Runtimedata` in the units of an older binary (box-height integrals) while the code writes averages per unit
+volume.  7e-4 was chosen to start this box near the small box's 0.12, and in true units it starts 3.4 times
+higher; the amplitude that matches the small box is 3.8e-4.  At Re_c = 3000 the start is discarded with the first
+400 time units, but at low Re_c (stage 3a of the robustness campaign, the laminar threshold) the initial energy
+may decide whether the flow stays turbulent.  Decide the amplitude together with the in-progress run's deck (use
+its amplitude if you want the same start), and rerun `make_runs.py` of both campaigns.
 
 ## Analysis (`analyse_seeds.py`)
 

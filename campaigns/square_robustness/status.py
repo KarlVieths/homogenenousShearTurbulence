@@ -10,9 +10,10 @@
     ./status.py --stop-laminar     # touch STOP in the stage-3a runs that the check flags (the job ends those runs, README)
 
 state: new (no restart file), started, DONE (t_max reached), INCOMPLETE (stopped by the time limit, a chained
-job continues it), STOPPED (STOP file), FAILED.  q2 is the mean over the last 50 time units of statistics/Runtimedata,
-d(q2) the change against the 50 before.  The laminar check (stage 3a, after t = 400): q2 below 1 % of the baseline and
-still falling -> flagged "LAMINAR: touch STOP".
+job continues it), STOPPED (STOP file), FAILED.  q2 = <u_i u_i> = 2 x the energy column of statistics/Runtimedata (a
+mean per unit volume, hst_stats.f90), averaged over the last 50 time units; d(q2) the change against the 50 before.
+The laminar check (stage 3a, after t = 400): q2 below 1 % of the baseline and still falling -> flagged "LAMINAR: touch
+STOP".
 """
 import argparse
 import csv
@@ -33,7 +34,7 @@ def tail_lines(path, nbytes=4_000_000):
 
 
 def read_tail(path):
-    """(t, q2) arrays of the last rows of Runtimedata; q2 = 2 energy/ly needs ly from the deck, so return the raw energy."""
+    """(t, energy) of the last rows of Runtimedata; energy = <u_i u_i>/2 per unit volume, so q2 = 2 energy."""
     rows = []
     for l in tail_lines(path):
         p = l.split()
@@ -142,7 +143,6 @@ def main():
         m = re.search(r'^\s*t_max\s*=\s*([0-9.eE+-]+)', open(os.path.join(d, 'hst.in')).read(), re.M)
         if m:
             tmax = '%g' % float(m.group(1))
-        ly = float(re.search(r'^\s*ly\s*=\s*([0-9.eE+-]+)', open(os.path.join(d, 'hst.in')).read(), re.M).group(1))
         logs = sorted([f for f in os.listdir(d) if f.startswith('run-') and f.endswith('.log')],
                       key=lambda f: os.path.getmtime(os.path.join(d, f)))
         sps = '-'
@@ -158,11 +158,11 @@ def main():
                 tt = data[-1][0]
                 last = [e for (x, e) in data if x > tt - 50]
                 prev = [e for (x, e) in data if tt - 100 < x <= tt - 50]
-                qn = 2*sum(last)/len(last)/ly
+                qn = 2*sum(last)/len(last)
                 t = '%.1f' % tt
                 q2 = '%.4f' % qn
                 if prev:
-                    qp = 2*sum(prev)/len(prev)/ly
+                    qp = 2*sum(prev)/len(prev)
                     dq = '%+.4f' % (qn - qp)
                     if r['stage'] == '3a' and q2b and tt > 450 and qn < 0.01*q2b and qn < qp and state != 'STOPPED':
                         note = 'LAMINAR: touch STOP'

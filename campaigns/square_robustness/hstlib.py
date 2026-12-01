@@ -1,10 +1,22 @@
 """Readers and statistics of the robustness campaign (used by analyse.py, plain numpy).
 
 A run directory holds hst.in and statistics/{Runtimedata, variances_runtime.dat, production_runtime.dat,
-spectra/exz<i>.dat} (hst_stats.f90).  Conventions are those of the seed ensemble's analyse_seeds.py and of
-doc.production/assets/campaign/tools/analyse_small_box.py: lab-frame second moments rotated into the shear
-frame e_par = (cos th, sin th) in (x, z); a time that occurs twice in the appended files (a restarted run)
-keeps its last record.  Everything is normalised with S_tot and lambda_c = 2 pi/prod_kc:
+spectra/exz<i>.dat} (hst_stats.f90).  Two layouts of the run-time files are read (layout()):
+
+  'main'      statistics/ (the code since 2026-11-09, this campaign and stage 0): averages per unit volume,
+              energy = <u_i u_i>/2, diss = nu <grad u : grad u>, uv = <u v>, vw = <v w>; variances_runtime.dat
+              time uu vv ww uw; production_runtime.dat time ncol <(1-G) uu> <(1-G) vv> <(1-G) ww>
+              nu <(1-G) grad u : grad u> <G uv> <G vw> <(1-G) uw>  (post/python/io.py, hst_stats.f90)
+  'campaign'  the run directory itself: the binary of the 15 x 2 x 5 campaign of doc.production
+              (production_filter.md section 5): box-height integrals, L_y/2 <.> for the energy, the stresses and
+              the filter diagnostics, L_y <.> for the variances in the order uu ww vv uw, the dissipation
+              without nu, and the (0,0) column left out (q2 0.1-0.3 % lower in the filtered flows)
+
+The location tells the layout apart for runs with production_runtime.dat, which every run here has (the code wrote
+its files into the run directory with per-volume averages from 2026-09-29 to 11-09, but before the filter existed).
+Lab-frame second moments are rotated into the shear frame e_par = (cos th, sin th) in (x, z); a time that occurs
+twice in the appended files (a restarted run) keeps its last record.  Everything is normalised with S_tot and
+lambda_c = 2 pi/prod_kc:
 
     q2n = q2/(S lambda_c)^2,  epsn = eps/(S^3 lambda_c^2),  S* = S q2/eps,  Leps = (q2/3)^(3/2)/eps/lambda_c,
     Re_lambda = (q2/3) sqrt(15/(nu eps)),  Re_c = S lambda_c^2/nu.
@@ -40,6 +52,15 @@ def deckval(path, key):
     if m is None:
         raise KeyError(f'{key} not in {path}')
     return float(m.group(1).replace('d', 'e').replace('D', 'e'))
+
+
+def layout(d):
+    """'main' (statistics/Runtimedata), 'campaign' (Runtimedata in the run directory) or None; ValueError if both."""
+    new = os.path.exists(os.path.join(d, 'statistics', 'Runtimedata'))
+    old = os.path.exists(os.path.join(d, 'Runtimedata'))
+    if new and old:
+        raise ValueError(f'{d} has statistics/Runtimedata and Runtimedata (two layouts, two units): read them apart')
+    return 'main' if new else ('campaign' if old else None)
 
 
 def chi2_sf(x, k):
@@ -84,7 +105,10 @@ class Run:
         self.Re_c = self.S0*self.lam**2/self.nu
         self.seed = int(deckval(deck, 'seed'))
         self.done = os.path.exists(os.path.join(d, 'DONE'))
-        st = os.path.join(d, 'statistics')
+        self.layout = layout(d)
+        if self.layout is None:
+            raise OSError(f'{d}: no statistics/Runtimedata (nor Runtimedata)')
+        st = os.path.join(d, 'statistics') if self.layout == 'main' else d
         rt = loadtxt(os.path.join(st, 'Runtimedata'))
         var = loadtxt(os.path.join(st, 'variances_runtime.dat'))
         pf = loadtxt(os.path.join(st, 'production_runtime.dat'))
@@ -97,16 +121,24 @@ class Run:
         rt, var, pf = rt[keep], var[keep], pf[keep]
         c, s = math.cos(math.radians(self.theta)), math.sin(math.radians(self.theta))
         ly = self.ly
-        uv, wv = 2*rt[:, 11]/ly, 2*rt[:, 12]/ly
-        uu, ww, vv, uw = var[:, 1]/ly, var[:, 2]/ly, var[:, 3]/ly, var[:, 4]/ly
+        if self.layout == 'main':          # per unit volume, nu in the dissipation, variances uu vv ww uw
+            q2, eps = 2*rt[:, 9], rt[:, 10]
+            uv, wv = rt[:, 11], rt[:, 12]
+            uu, vv, ww, uw = var[:, 1], var[:, 2], var[:, 3], var[:, 4]
+            q2low = pf[:, 2] + pf[:, 3] + pf[:, 4]
+        else:                              # campaign binary: box-height integrals, no nu, variances uu ww vv uw
+            q2, eps = 2*rt[:, 9]/ly, self.nu*2*rt[:, 10]/ly
+            uv, wv = 2*rt[:, 11]/ly, 2*rt[:, 12]/ly
+            uu, ww, vv, uw = var[:, 1]/ly, var[:, 2]/ly, var[:, 3]/ly, var[:, 4]/ly
+            q2low = 2*(pf[:, 2] + pf[:, 3] + pf[:, 4])/ly
         self.t = rt[:, 0]
-        self.vv = vv
+        self.vv = vv                       # <v^2>(t), v the shear direction (the box-cycle test)
         self.ser = dict(
-            q2=2*rt[:, 9]/ly, eps=self.nu*2*rt[:, 10]/ly,
+            q2=q2, eps=eps,
             upar_v=c*uv + s*wv, uperp_v=-s*uv + c*wv,
             upar2=c*c*uu + 2*c*s*uw + s*s*ww, uperp2=s*s*uu - 2*c*s*uw + c*c*ww, vv=vv,
             upar_uperp=c*s*(ww - uu) + (c*c - s*s)*uw,
-            elow=(pf[:, 2] + pf[:, 3] + pf[:, 4])/rt[:, 9])
+            elow=q2low/q2)                 # <(1-G) u_i u_i>/<u_i u_i>, the unforced share
 
     def derived(self, m):
         q2, eps, S0, lam = m['q2'], m['eps'], self.S0, self.lam
