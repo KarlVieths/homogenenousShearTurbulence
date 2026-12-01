@@ -2,7 +2,7 @@
 
 Copy the block at the end as the opening message of the next session.
 
-## Session 20 (2026-12-01): HoreKA2 pipeline in two commands (not committed yet)
+## Session 20 (2026-12-01): HoreKA2 pipeline in two commands
 
 - `./build.sh` (builds the binary of every GPU partition of `campaign.conf` on a node of its kind: a wrapper of
   `compile-horeka2.sh`, refuses a checkout without `f4f2e69`) and `./run_campaign.sh` (preflight, copies the two
