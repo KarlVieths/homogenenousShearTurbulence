@@ -4,7 +4,9 @@
   * every deck agrees with its manifest row (mesh, lengths, re, S, s2_amplitude, seed, edge, prod_kc);
   * seeds are unique in the manifest and differ from stage 0's (../square_seed_ensemble) and from the default 1;
   * the decks agree with the seed ensemble's deck in everything the manifest does not set (time step, t_max, output
-    intervals, amplitude, kpeak, filter, ...): the deck of the stage-0 runs is the reference;
+    intervals, kpeak, filter, ...): the deck of the stage-0 runs is the reference;
+  * every deck starts with stage 0's first q2: amplitude^2 Lx Ly Lz equal to the seed deck's (make_runs.py scales the
+    seed decks' amplitude with the box volume; the first q2 of the random field is proportional to it);
   * rank counts of the multi-GPU runs divide nx+1 and the dealiased z size; GPU memory estimates per run.
 Prints one line per problem and "OK" when there is none; exit status 1 with problems.
 """
@@ -87,6 +89,12 @@ def main():
             if a1 != a0:
                 diff = [l for l in a1 if l not in a0] + ['  (stage 0:) ' + l for l in a0 if l not in a1]
                 bad.append(f"{r['id']}: differs from the seed ensemble's deck beyond the manifest's values: {diff[:3]}")
+            vol = lx*deckval(t, 'ly')*lz
+            vol0 = (2*math.pi/deckval(ref, 'alfa0'))*deckval(ref, 'ly')*(2*math.pi/deckval(ref, 'beta0'))
+            q, q0 = deckval(t, 'amplitude')**2*vol, deckval(ref, 'amplitude')**2*vol0
+            if abs(q/q0 - 1) > 1e-4:
+                bad.append(f"{r['id']}: amplitude {deckval(t, 'amplitude'):g} starts at {q/q0:.4f} x stage 0's first q2 "
+                           "(python3 make_runs.py: the seed decks' amplitude x sqrt(their volume/this one))")
         g = int(r['gpus'])
         if g > 1:
             nzd = 3*int(r['nz'])

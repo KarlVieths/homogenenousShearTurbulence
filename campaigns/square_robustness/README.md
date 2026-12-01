@@ -66,7 +66,7 @@ input of the analysis here.  The baseline runs at 0, 15, 30 and 45 deg are those
 
 | step | what | wall time | done when |
 |---|---|---|---|
-| 1. Build and initial checks | env and builds, both campaign folders on the workspace, offline checks, the 8-minute tests (stage 0 and the timing pilot), the billing and chain checks | 1-2 h plus queue | stage-0 test shows four distinct seeds and a first q2 of about 0.39; the pilot gives a speed factor; the billing unit is known and a chain works |
+| 1. Build and initial checks | env and builds, both campaign folders on the workspace, offline checks, the 8-minute tests (stage 0 and the timing pilot), the billing and chain checks | 1-2 h plus queue | stage-0 test shows four distinct seeds and a first q2 of about 0.116; the pilot gives a speed factor; the billing unit is known and a chain works |
 | 2. Stage 0 | the four seed runs, then their analysis | 8-11 h on an H100 | `seed_ensemble.csv` read; the number of seeds per point is decided |
 | 3. The rest | 3A: stages 1a, 1b, 1c, 1e; review; 3B: stages 1d, 2, 3a, 3b | days (cost: "Cost on HoreKA2") | `analyse.py` run on everything |
 
@@ -132,7 +132,7 @@ cd $WS/square_seed_ensemble
 diff <(grep -v '^!' <your-deck>/hst.in) <(grep -v '^!' runs/square_th30_s101/hst.in)
 ```
 
-Only `seed` (and `S`, `s2_amplitude` rounding) should differ.  If not, change `make_runs.py` of both campaigns, rerun it, and repeat 1.4.
+Only `seed` (and `S`, `s2_amplitude` rounding) should differ, and `amplitude` may (3.8e-4 is decided: "First q2 and the amplitude"; a different value in your deck changes only its transient).  If anything else differs, change `make_runs.py` of both campaigns, rerun both, and repeat 1.4.
 
 **1.6 The 8-minute tests, one after the other** (`dev-gpu-h100` allows one job per user and one hour; wait for `squeue -u $USER` to be empty between them):
 
@@ -141,7 +141,7 @@ export HST_PARTITION=gpu-h100 HST_TEST_PARTITION=dev-gpu-h100
 
 # (a) stage 0: four runs, one node
 cd $WS/square_seed_ensemble && ./submit.sh test
-./check.sh logs test               # four distinct seeds, first q2 about 0.39 in all four
+./check.sh logs test               # four distinct seeds, first q2 about 0.116 in all four
 
 # (b) timing pilot of the robustness grids
 cd $WS/square_robustness
@@ -370,17 +370,19 @@ The plan (`./submit.py ... --dry-run --speed <factor>`) prints, per job, its nod
   `./submit.py --ids 3b-B-Rc6000-t00 3b-B-Rc6000-t30 --gpus 1` runs each on one GPU (58 h of wall time on an H100 in the central case, 45 h on an H200, 29 h on a B200 (estimates), against
   32 / 25 / 16 h on four GPUs) and needs neither the multi-rank launch nor the NCCL check; it is also cheaper, in node-hours and in GPU-hours (see above).  `submit.py` prints this note when it applies.
   The manifest keeps the document's four GPUs: the job is then `mpirun -np 4`, ranks = GPUs, and `3b` is gated on `--ack nccl` (the document: NCCL rerun with the filter, 2.5-3x faster than MPI's alltoall).
-* **First q2 and the amplitude.**  The decks use the seed decks' `amplitude = 7e-4` (as the document says).  The random field's first q2 = <u_i u_i> is proportional to
-  amplitude^2 Lx Ly Lz, the box volume (measured with the code on 2026-12-01: 0.094 at A_h = 3, 0.393 at 6.06, 0.29 and 0.59 at A_yc = 1.5 and 3; by the same law 0.22 at 4.5,
-  0.87 at 9, 0.58 at 9 x 6), so the starts differ by a factor 9 in energy between the boxes of stage 1a.  This matters little at Re_c = 3000 (the first 400 time units are
-  discarded) but may at low Re_c.  `python3 make_runs.py --init-q2 0.393` sets the amplitude per run to give the same first q2 everywhere; the default is the document's.
-  **Open:** the numbers here were 3.46 times lower until 2026-12-01 (q2/L_y, the units of an older binary: "Analysis", units); 7e-4 was chosen to start near the small box's
-  first q2 of 0.12 and starts the baseline at 0.393; 3.8e-4 would match the small box.  Decide it with the in-progress deck (step 1.5); it matters most for stage 3a.
+* **First q2 and the amplitude (decided 2026-12-01).**  Every deck starts with stage 0's first q2, 0.116: the small box's start, 1.3 times the q2 at which the filtered flow
+  settles (0.089 in the 15 x 2 x 5 box, `doc.production`).  `make_runs.py` takes the seed decks' `amplitude = 3.8e-4` and multiplies it by sqrt(V_seed/V), since the random
+  field's first q2 = <u_i u_i> is proportional to amplitude^2 Lx Ly Lz (measured with the code: 2099 amplitude^2 Lx Ly Lz within 3 %, independent of Re and of the mesh; the
+  decks give 0.113-0.116, e.g. amplitude 7.7e-4 at A_h = 3, 2.6e-4 at A_h = 9).  The box is then the only thing that differs between the runs of stage 1 (with one amplitude
+  for all, the start would follow the volume: a factor 9 across stage 1a).  At Re_c = 3000 the start is discarded with the first 400 time units; at low Re_c (stage 3a) it
+  may decide whether the flow stays turbulent.  `check.py` verifies that every deck starts with stage 0's q2; to change the start, change `AMPLITUDE` in
+  `../square_seed_ensemble/make_runs.py` and rerun both `make_runs.py`.  (Until 2026-12-01: one amplitude, 7e-4, chosen from q2/L_y in the units of an older binary ("Analysis",
+  units); it started the baseline at 0.393, 4.4 times the settled level.)
 * **Cost model.**  `make_manifest.py` recomputes `est_wall_h` in the document's A100 hours (4.85 ns per point-step, dt = 0.0046/r, 4 nx ny nz points, four-GPU efficiency 0.74): it reproduces the
   document's numbers except `1a-H3` (2.8 h against 3.5 h; the small grid is less efficient).  HoreKA2 has no A100: use `--speed` (above), and recalibrate the constants at the top from the in-progress run, as the
   document asks, and rerun it (and `make_runs.py` only if the grid changed).
 * **Precision.**  The manifest holds the lengths, `re`, S, s2 in full precision (the document's has ten decimals): the baseline box is bit for bit that of the seed decks.
-* **Deck values.**  `cflmax 0.7`, `dt_stat 0.1`, `dt_field = dt_save = 100`, `amplitude 7e-4`, `kpeak 8`, `t_max 1400` are those of `campaigns/square_seed_ensemble` (`dt_stat` differs from the in-progress run on purpose: "Sampling intervals")
+* **Deck values.**  `cflmax 0.7`, `dt_stat 0.1`, `dt_field = dt_save = 100`, `kpeak 8`, `t_max 1400` and the amplitude (scaled with the box volume: above) are those of `campaigns/square_seed_ensemble` (`dt_stat` differs from the in-progress run on purpose: "Sampling intervals")
   (`check.py` compares every deck with its deck in everything the manifest does not set).  Confirm them against the in-progress square-box deck (a checklist item of the document).
 * **If stage 0 gives R >= 2**: more seeds per point, `python3 make_manifest.py --replicates 2` (stages 1-2 get `-r2` rows with seeds + 100), or longer runs,
   `python3 make_runs.py --tmax 2000`.  **If stage 1 adopts another box**, `python3 make_manifest.py --adopt <A_xc> <A_yc> <A_zc>` and `make_runs.py` regenerate 1d, 2-B, 3a, 3b-B

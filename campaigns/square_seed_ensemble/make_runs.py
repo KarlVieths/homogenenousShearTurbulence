@@ -17,7 +17,9 @@ KC = 2 * math.pi / math.sqrt(3)             # prod_kc, l_f = 2 pi/k_c = sqrt 3
 LX = 10.5                                   # Lx = Lz
 LY = 2 * math.sqrt(3)                       # 2 l_f
 SEEDS = [101, 102, 103, 104]                # any integers except the seeds of existing runs (the default deck: 1)
-AMPLITUDE = 7.0e-4                          # &init amplitude, per mode; see README, "Initial field"
+AMPLITUDE = 3.8e-4                          # &init amplitude, per mode: first q2 = 2099 A^2 Lx Ly Lz = 0.116, the small box's start
+                                            # (0.003 there, scaled by 1/sqrt of the volume ratio 63.7); README, "Initial field".
+                                            # The robustness decks take it from here, scaled with their box volume.
 KPEAK = 8.0
 
 here = os.path.dirname(os.path.abspath(__file__))

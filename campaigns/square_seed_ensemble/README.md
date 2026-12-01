@@ -47,7 +47,7 @@ square-box run at 30 deg is a fifth sample if its settings are identical
         ./submit.sh test
         ./check.sh logs test ; ./status.sh test ; grep -h s/step test/*/run-*.log | tail -4
 
-   `check.sh logs test` shows four distinct seeds and a first q2 of about 0.39 in all four.
+   `check.sh logs test` shows four distinct seeds and a first q2 of about 0.116 in all four.
 5. **Run**: `export TIME=12:00:00` (the default; at most the partition's 2 days), then `./submit.sh`.
    One job on one node with the four runs.  A run that the limit stops writes `Dati.cart.out`, is marked
    `INCOMPLETE` and the job submits a follow-up (up to 10 jobs; `scancel` the pending one to stop the chain).
@@ -67,17 +67,19 @@ with four runs per node, times 2.55 more points = 0.13 s/step, times about 270 0
 
 `amplitude` scales the random potential per mode, so q2 = <u_i u_i> at t = 0 grows with the number of modes,
 i.e. with the box volume: q2 = 2099 amplitude^2 Lx Ly Lz at kpeak = 8 (the code's generator, measured on
-2026-12-01 in five boxes, within 3 %).  0.003 is the small box's value (q2 = 0.116 there, about its stationary
-value).  For this box it gives a first q2 of **7.3**.  `AMPLITUDE = 7e-4` in `make_runs.py` gives **0.393**
-(0.392-0.394 for the four seeds).
+2026-12-01 in five boxes, within 3 %, independent of Re and of the mesh).  0.003 is the small box's value
+(q2 = 0.116 there, about its stationary 0.109); in this box, 63.7 times the volume, it would give 7.2.
+`AMPLITUDE = 3.8e-4` in `make_runs.py` (0.003/sqrt 63.7, the rule of the 15 x 2 x 5 decks: 0.003/sqrt 25 = 6e-4)
+gives **0.116** (0.1157 measured for seed 101): the small box's start, 1.3 times the q2 at which the filtered flow
+settles (0.089 in the 15 x 2 x 5 box, `doc.production`).  The robustness decks take this amplitude and scale it
+with their box volume, so every run of both campaigns starts at the same q2 (its `check.py` verifies it); to
+change the start, change `AMPLITUDE` here and rerun both `make_runs.py`.
 
-**Open (2026-12-01):** until then this section said 2.1 and 0.113.  Those numbers were q2/L_y: the scripts read
-`Runtimedata` in the units of an older binary (box-height integrals) while the code writes averages per unit
-volume.  7e-4 was chosen to start this box near the small box's 0.12, and in true units it starts 3.4 times
-higher; the amplitude that matches the small box is 3.8e-4.  At Re_c = 3000 the start is discarded with the first
-400 time units, but at low Re_c (stage 3a of the robustness campaign, the laminar threshold) the initial energy
-may decide whether the flow stays turbulent.  Decide the amplitude together with the in-progress run's deck (use
-its amplitude if you want the same start), and rerun `make_runs.py` of both campaigns.
+History (decided 2026-12-01): the amplitude was 7e-4 until then, chosen when the scripts read `Runtimedata` in the
+units of an older binary and showed q2/L_y (0.113 for 7e-4, 2.1 for 0.003).  In true units 7e-4 starts this box at
+0.393, 4.4 times the settled level.  At Re_c = 3000 the start is discarded with the first 400 time units; it matters
+at the low Re_c of the robustness campaign's stage 3a, where the initial energy may decide whether the flow stays
+turbulent.  If the in-progress square-box run used another amplitude, only its transient differs.
 
 ## Analysis (`analyse_seeds.py`)
 
@@ -110,7 +112,7 @@ template left a choice:
 * `amplitude`, see above; the rest of the namelist (`exact_shift`, `ystretch = 0`, ...) is the campaign's.
 
 To confirm against your square-box deck: `nx, ny, nz` (the values are scaled per unit length from 15 x 2 x 5),
-`dt_stat`, `cflmax`, the averaging start (t = 400) and `amplitude`/`kpeak`; the job script (4 runs per node, one
+`dt_stat`, `cflmax`, the averaging start (t = 400) and `kpeak` (`amplitude` is decided: "Initial field"); the job script (4 runs per node, one
 per GPU, 12 h segments) replaces `jobs/horeka_prod.slurm` of the document, which is the HoreKA (A100) job.
 
 ## Things to know

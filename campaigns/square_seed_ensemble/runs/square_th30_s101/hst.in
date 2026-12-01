@@ -49,7 +49,7 @@
 /
 
 &init
-  amplitude = 0.0007             ! per mode: set so that the first q2 is about 0.1 (README, 'Initial field')
+  amplitude = 0.00038             ! per mode: first q2 = 2099 amplitude^2 Lx Ly Lz = 0.116, the small box's start (README, 'Initial field')
   seed = 101                      ! the only value that differs between the runs of the ensemble (the default deck uses 1)
   kpeak = 8.0
 /

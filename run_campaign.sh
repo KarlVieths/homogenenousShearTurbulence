@@ -142,7 +142,7 @@ if [ $TEST = 1 ]; then
   cat <<EOF
 
 When the jobs are through (squeue -u \$USER):
-  cd $SE && ./check.sh logs test            four distinct seeds, a first q2 of about 0.11 in all four
+  cd $SE && ./check.sh logs test            four distinct seeds, a first q2 of about 0.116 in all four
   cd $RB && ./status.py --base test ; ./status.py --mem
   README step 1.6 turns the s/step into SPEED (campaign.conf)
 EOF

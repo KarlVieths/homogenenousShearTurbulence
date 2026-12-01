@@ -48,7 +48,7 @@
 /
 
 &init
-  amplitude = 0.0007             ! per mode: the seed decks' value (first q2 depends on the number of modes, README)
+  amplitude = 0.000767876             ! per mode: the seed decks' amplitude x sqrt(their box volume/this one), stage 0's first q2 in every box (make_runs.py)
   seed = 202                      ! one seed per run (the seed ensemble uses 101-104)
   kpeak = 8.0
 /

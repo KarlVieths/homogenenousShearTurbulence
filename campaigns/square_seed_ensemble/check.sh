@@ -2,7 +2,7 @@
 # The launch checks of the ensemble (README, "Before launching").
 #   ./check.sh decks          the decks differ in the seed line only (the header line names the run)
 #   ./check.sh logs [test]    per run: the seed the log reports, the first q2 of Runtimedata, s/step;
-#                             the seeds must be four distinct numbers, the first q2 about 0.39 in all
+#                             the seeds must be four distinct numbers, the first q2 about 0.116 in all
 #                             (q2 = <u_i u_i> = 2 x the energy column, per unit volume)
 cd "$(dirname "$(readlink -f "$0")")"
 case "${1:-}" in
