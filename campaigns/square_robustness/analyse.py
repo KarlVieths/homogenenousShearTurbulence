@@ -21,6 +21,9 @@ Per run (results.csv, blocks.csv): time means for t >= --transient with block er
 lambda_c: q2/(S lc)^2, eps/(S^3 lc^2), S*, -<u_par v>/q2, L_eps/lc, Re_lambda, b_par, b_vv, b_perp, <u_perp v>/q2,
 rho_par,perp, the unforced share of q2.
 
+--tend T cuts every run at t = T (the same window for runs of different length); --split T (default 1400) adds a table (window.csv) for runs that
+go beyond it: the means over [transient, T] against [T, end], and the q2 of the last 100 time units against the mean before (a late decay).
+
 Comparisons (each printed and written as a csv):
   box.csv          1a-c, 1e: difference to the baseline at the same angle, in units of sigma_seed; ok within 2.8 sigma_seed
   orientation.csv  all: x(30 deg) - x(0 deg) of a family (same id apart from the angle), ok within 2.8 sigma_seed; the cross terms
@@ -54,6 +57,8 @@ SIGMA_MAP = {'q2': 'q2n', 'eps': 'epsn', 'Sstar': 'Sstar', 'uv': 'uv', 'Leps': '
 class Entry:
     def __init__(self, run, stage, a):
         self.run, self.stage = run, stage
+        if a.tend:
+            run.cut(a.tend)
         self.res, self.err = run.stats(a.transient, a.block)
         self.res2, _ = run.stats(a.transient2, a.block)
         self.tau = run.tau(a.transient)
@@ -92,6 +97,8 @@ def main():
     ap.add_argument('--transient', type=float, default=400.0)
     ap.add_argument('--transient2', type=float, default=600.0)
     ap.add_argument('--block', type=float, default=50.0)
+    ap.add_argument('--tend', type=float, default=0.0, help='use every run only up to this time (the same window for runs of different length; 0 = to the end)')
+    ap.add_argument('--split', type=float, default=1400.0, help='runs longer than this are compared before and after it (window.csv)')
     ap.add_argument('--line-ratio', type=float, default=3.0, help='box-cycle line flagged above this power ratio')
     ap.add_argument('--decor-tol', type=float, default=0.1, help='|R| at half the box above this is flagged')
     ap.add_argument('--manifest', default='manifest.csv')
@@ -287,7 +294,7 @@ def main():
     with open(os.path.join(out, 'decorrelation.csv'), 'w') as f:
         f.write('id,Lx,Lz,R_half_x,R_half_z,maxabs_x,maxabs_z,files,flag\n')
         for e in entries:
-            sp = read_spectra(e.run.dir, a.transient)
+            sp = read_spectra(e.run.dir, a.transient, a.tend or None)
             if sp is None:
                 print(f'{e.name:20s} no column spectra after t = {a.transient:g}'); continue
             kx, kz, E, nf = sp
@@ -368,6 +375,30 @@ def main():
                       + ('' if e.run.done else ' (running)'))
                 f.write(f'{e.name},{box},{th},{e.run.Re_c:.0f},{e.run.t[-1]:.1f},' + ','.join(f'{e.res[q]:.6g}' for q in REYQ) + f',{now:.6g},{ratio:.4g},{flow}\n')
         print('(reynolds.csv)\n')
+    # --- 7. a longer window: does a run that went past --split behave as it did before?
+    longer = [e for e in entries if e.run.t[-1] > a.split + 3*a.block]      # three blocks after the split at least (the errors need them)
+    if longer:
+        print(f'LONGER WINDOW  (runs beyond t = {a.split:g}: the mean over [{a.transient:g}, {a.split:g}] against [{a.split:g}, end]; z = difference over the two standard errors, * above 2.8)')
+        wq = ['q2n', 'Sstar', 'Leps', 'b_par', 'b_v', 'E_low']
+        print(f'{"run":22s} {"t_end":>6s} {"q2 last100/before":>18s}  ' + ' '.join(f'{LABEL[q][:9]:>14s}' for q in wq))
+        with open(os.path.join(out, 'window.csv'), 'w') as f:
+            f.write('id,t_end,quantity,mean_before,se_before,mean_after,se_after,difference,z,flag\n')
+            for e in longer:
+                ra, ea = e.run.stats(a.transient, a.block, a.split)
+                rb, eb = e.run.stats(a.split, a.block)
+                if ra is None or rb is None:
+                    print(f'{e.name:22s} too short for both windows'); continue
+                now, _ = e.run.q2_level(100.0)
+                ratio = now/(ra['q2n']*(e.run.S0*e.run.lam)**2)
+                cells = []
+                for q in wq:
+                    se = math.hypot(ea[q], eb[q])
+                    z = (rb[q] - ra[q])/se if se > 0 else float('nan')
+                    flag = '*' if abs(z) > 2.8 else ('' if z == z else '?')
+                    cells.append(f'{z:+8.1f}{flag:1s}({rb[q]:.3f})')
+                    f.write(f'{e.name},{e.run.t[-1]:.1f},{q},{ra[q]:.6g},{ea[q]:.3g},{rb[q]:.6g},{eb[q]:.3g},{rb[q] - ra[q]:.4g},{z:.3g},{flag}\n')
+                print(f'{e.name:22s} {e.run.t[-1]:6.0f} {ratio:18.2f}  ' + ' '.join(f'{c:>14s}' for c in cells))
+        print('(window.csv; the cell shows z and, in brackets, the mean after the split; q2 last100/before is the last 100 time units over the mean before: far below 1 = a late decay)\n')
     print(f'csv files in {os.path.relpath(out, HERE)}/')
 
 

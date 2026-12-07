@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Queue the robustness campaign on HoreKA2: stage 0 (the seed ensemble), stage 0b (the baseline box again at 0, 7.5, 15 and 45 degrees)
-# and stages 1a to 3b, 38 runs.  Run it on a login node
+# and stages 1a to 3b, 41 runs.  Run it on a login node
 # after ./build.sh.  It checks everything it can, copies the two campaign folders to the workspace, shows the plan (jobs, time
 # limits, node-hours), asks once, and submits.  Settings: campaign.conf.
 #
@@ -95,8 +95,8 @@ sync_folders() {
       cp -a -n "$src/." "$dst/" 2>/dev/null
     fi
     if [ -e "$src/manifest.csv" ] && ! cmp -s "$src/manifest.csv" "$dst/manifest.csv"; then
-      # a repository manifest that only adds rows to the workspace's (stage 0b, replicates) is taken; any other difference is kept and reported
-      if python3 -c 'import csv, sys; n = list(csv.DictReader(open(sys.argv[1]))); o = list(csv.DictReader(open(sys.argv[2]))); sys.exit(0 if len(n) > len(o) and n[:len(o)] == o else 1)' "$src/manifest.csv" "$dst/manifest.csv"; then
+      # a repository manifest that only adds rows (and columns) to the workspace's (stage 0b, 3a runs, replicates) is taken; any other difference is kept and reported
+      if python3 -c 'import csv, sys; n = list(csv.DictReader(open(sys.argv[1]))); o = list(csv.DictReader(open(sys.argv[2]))); sys.exit(0 if len(n) > len(o) and all({k: n[i][k] for k in o[i]} == o[i] for i in range(len(o))) else 1)' "$src/manifest.csv" "$dst/manifest.csv"; then
         cp "$src/manifest.csv" "$dst/manifest.csv"
         note "$c: the manifest on the workspace was extended with the repository's new rows (the rows already there are unchanged)"
       else

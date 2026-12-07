@@ -18,7 +18,7 @@ See "Cost on HoreKA2" below; the A100 column of the stage table is the document'
 
 ```
 ./build.sh              # one binary per GPU partition, each built and tested on a node of its kind; waits; exit status 0 only if all are good
-./run_campaign.sh       # checks, copies the two campaign folders to the workspace, shows the plan (jobs, limits, node-hours), asks once, queues all 38 runs
+./run_campaign.sh       # checks, copies the two campaign folders to the workspace, shows the plan (jobs, limits, node-hours), asks once, queues all 41 runs
 ```
 
 `./build.sh && ./run_campaign.sh --yes` leaves out the question.  After that nothing needs you until the jobs have run (chained continuations
@@ -46,14 +46,14 @@ input of the analysis here.  The baseline runs at 0, 15, 30 and 45 deg were plan
 | 1d | remaining angles | theta = 22.5, 37.5 at the adopted box | 2 | 23 | 1a-c |
 | 1e | resolution | 1.5 x grid, theta = 30 | 1 | 58 | 0 |
 | 2 | edge | e = 0.15, 0.5 at A_h = 6.06 and 4.5 | 8 | 72 | 1a-c |
-| 3a | laminar threshold | Re_c = 1000, 1500, 2000, theta = 0 | 3 | <= 35 | 1a-c |
+| 3a | laminar threshold | Re_c = 1000, 1500, 2000, theta = 0 (+ three runs to t = 2800, added 2026-12-07: Re_c = 2000 at A_h = 4.5, a second seed of Re_c = 2000, Re_c = 1750) | 3 (+3) | <= 35 | 1a-c |
 | 3b | Re_c dependence | Re_c = 6000 at A_h = 6.06 (4 GPUs) and 4.5 | 4 | 346 | 1a-c, NCCL check |
 
 ## Files
 
 | file | what |
 |---|---|
-| `manifest.csv` | one row per run (the document's columns, plus `est_mem_gb`, `est_disk_gb`); `est_wall_h` is in the document's A100 hours (divide by the speed factor for HoreKA2); written by `make_manifest.py` |
+| `manifest.csv` | one row per run (the document's columns, plus `est_mem_gb`, `est_disk_gb` and `t_max`, the window of the run: 1400 except for the three 3a runs added later, 2800); `est_wall_h` is in the document's A100 hours (divide by the speed factor for HoreKA2); written by `make_manifest.py` |
 | `manifest_document.csv` | the document's manifest, verbatim (stages 1a-3b), the reference of `make_manifest.py --check` |
 | `make_manifest.py` | the manifest from Re_c, the aspect ratios, e, theta (formulas of the document); `--adopt` another box for stages 1d, 2, 3; `--replicates` more seeds |
 | `template.in`, `make_runs.py` | the deck template and the generator: `runs/<id>/hst.in` (an empty directory per run) |
@@ -407,6 +407,50 @@ $HST_ROOT/run_campaign.sh --stages 0b
 
 `analyse.py` takes the stage-0b runs as baseline runs (found in `runs/0b-B-t*` by their parameters, whatever `--stages` selects) and, in the orientation table, as a family of their own (x(theta) - x(0 deg) of the baseline).
 `./status.py` and `./run_campaign.sh --status` list the stage like the others.
+
+## Stage 3a: the threshold probed further (added 2026-12-07)
+
+The campaign's stage 3a ran Re_c = 1000, 1500 and 2000 at A_h = 6.06, theta = 0, one seed each, to t = 1400: 1000 and 1500 decayed, 2000 stayed turbulent (q2 = 0.058 against 0.089 at Re_c = 3000).  Close to a threshold,
+survival can depend on the box, the seed and the length of the window, so three runs were added, all to t = 2800 (the manifest's `t_max` column, which `make_runs.py` writes into the deck and the cost estimate uses; 1400 everywhere else):
+
+| run | what it tests | seed |
+|---|---|---|
+| `3a-H45-Rc2000-t00` | Re_c = 2000 in the A_h = 4.5 box (mesh 125 x 165 x 187, `re` = 666.7): does the threshold depend on the box? | 1101 |
+| `3a-B-Rc2000-t00-r2` | a second seed of Re_c = 2000 at A_h = 6.06: was the survival luck? | 1102 |
+| `3a-B-Rc1750-t00` | Re_c = 1750 at A_h = 6.06 (`re` = 583.3): narrows the interval between 1500 and 2000 | 1103 |
+
+and the finished `3a-B-Rc2000-t00` is **extended** from 1400 to 2800 (same run and seed: does it decay late?).  The three runs are in the manifest after all other rows, so no seed of a finished run moved.
+
+Cost on a B200, from the measured Re_c = 2000 run (2.6 h for 1400 time units on the baseline mesh): each new run 4.3 to 5.6 h if it stays turbulent and a few minutes if it decays, so 14 to 16 GPU-hours for the three, plus 2.6 h for the
+extension: about 17 to 19 GPU-hours, under 3 if everything decays.  About 70 GB of output for the three runs.
+
+```
+cd $HST_ROOT && git pull
+cd $CAMPAIGN_DIR/square_robustness/runs/3a-B-Rc2000-t00
+grep "end of run" run-*.log            # the time at which the run ended
+```
+
+If that time is **below** 1400.0, move the t = 1400 files aside first: a resumed run restarts its snapshot counter one too low and would overwrite them (the analysis reads the spectra by their window times, so only these three files are at risk):
+
+```
+mkdir -p keep1400 && mv fields/field14.fld p_fields/pField14.fld statistics/spectra/exz14.dat keep1400/
+```
+
+Then extend the run and submit; `./run_campaign.sh --stages 3a` skips the finished and the failed 3a runs, so it queues the three new runs and the resumed one (the plan lists it as `(resume)`):
+
+```
+sed -i 's/t_max = 1400.0/t_max = 2800.0/' hst.in && rm DONE
+cd $CAMPAIGN_DIR/square_robustness
+$HST_ROOT/run_campaign.sh --dry-run --stages 3a       # 4 runs in 4 jobs; the manifest is extended by itself
+$HST_ROOT/run_campaign.sh --stages 3a
+```
+
+Keep `SPEED=2.5`: the limits come out as 6.4 h (A_h = 4.5), 11.5 h (A_h = 6.06) and 5.8 h (the resumed run), above the expected 4.3 to 5.6, 5.3 and 2.6 h.  A faster `SPEED` would cut the A_h = 4.5 run off and chain it.  If a run decays, `./status.py --stages 3a --baseline-q2 <q2> --stop-laminar`
+stops it early.
+
+Analysis: `analyse.py` lists the new runs in `reynolds.csv` against the Re_c = 3000 run of their box (`1a-H45-t00` for A_h = 4.5; the second seed is its own row, replicates are not pooled).  For the window there are two options:
+`--tend 1400` cuts every run at t = 1400, so that all runs are compared on the campaign's window, and, for runs that go beyond `--split` (default 1400), a table `window.csv` compares the means over [400, 1400] with those over [1400, end],
+in units of their combined standard errors, with the q2 of the last 100 time units against the mean before (far below 1 is a late decay).
 
 ## Stage 3a: stopping a run that has gone laminar
 

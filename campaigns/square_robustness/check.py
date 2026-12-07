@@ -79,6 +79,8 @@ def main():
                            ('prod_kc', deckval(t, 'prod_kc'), 2*math.pi/math.sqrt(3))):
             if abs(g - float(w)) > 1e-12*max(1.0, abs(float(w))):
                 bad.append(f"{r['id']}: {name} = {g!r}, manifest {w}")
+        if r.get('t_max') and (deckval(t, 't_max') or 0) < float(r['t_max']) - 1e-9:      # a longer window than the manifest's is allowed (make_runs.py --tmax)
+            bad.append(f"{r['id']}: the deck's t_max = {deckval(t, 't_max'):g} is shorter than the manifest's {r['t_max']} (python3 make_runs.py)")
         if abs(math.hypot(deckval(t, 'S'), deckval(t, 's2_amplitude')) - 1) > 1e-12:
             bad.append(f"{r['id']}: |S_tot| is not 1")
         if re.search(r"restart_file\s*=\s*'(?!Dati\.cart\.out')", t):

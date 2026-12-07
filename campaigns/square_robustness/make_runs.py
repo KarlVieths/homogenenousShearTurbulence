@@ -4,7 +4,7 @@
     python3 make_runs.py                       # every run of the manifest
     python3 make_runs.py --stages 1a,1b        # only these stages
     python3 make_runs.py --ids 1a-H3-t00 ...   # only these runs
-    python3 make_runs.py --tmax 2000           # longer runs (every deck; stage 0 gave R >= 2 and the answer is longer runs)
+    python3 make_runs.py --tmax 2000           # longer runs, every deck (stage 0 gave R >= 2 and the answer is longer runs); default: the manifest's t_max column
     python3 make_runs.py --dt-stat 0.01        # the denser statistics sampling of the earlier campaigns (check.py then flags the difference to the seed ensemble's deck)
 
 L, re, S and s2_amplitude, the mesh and the seed are those of manifest.csv (make_manifest.py writes it);
@@ -60,7 +60,7 @@ def main():
     ap.add_argument('--manifest', default='manifest.csv')
     ap.add_argument('--stages', default='', help='comma-separated stages (1a,1b,...); default all')
     ap.add_argument('--ids', nargs='*', default=[], help='only these run ids')
-    ap.add_argument('--tmax', type=float, default=T_MAX)
+    ap.add_argument('--tmax', type=float, default=None, help='t_max of every deck (default: the t_max column of the manifest, %g unless a run has a longer window)' % T_MAX)
     ap.add_argument('--dt-stat', type=float, default=DT_STAT, help='interval of the statistics (Runtimedata, spectra samples)')
     ap.add_argument('--dt-field', type=float, default=DT_FIELD, help='interval of the velocity snapshots and of the column-spectra windows')
     ap.add_argument('--force', action='store_true', help='overwrite decks of runs that have output')
@@ -88,7 +88,7 @@ def main():
             '@ALFA0@': repr(2 * math.pi / float(r['Lx'])), '@BETA0@': repr(2 * math.pi / float(r['Lz'])),
             '@RE@': r['re'], '@S@': r['S'], '@S2@': r['s2_amplitude'],
             '@SEED@': r['seed'], '@AMPLITUDE@': '%.6g' % amp, '@KPEAK@': repr(KPEAK),
-            '@KC@': repr(KC), '@CFL@': repr(CFL), '@TMAX@': repr(a.tmax), '@DTSTAT@': '%-20s' % repr(a.dt_stat), '@DTFIELD@': '%-19s' % repr(a.dt_field),
+            '@KC@': repr(KC), '@CFL@': repr(CFL), '@TMAX@': repr(a.tmax if a.tmax is not None else float(r.get('t_max') or T_MAX)), '@DTSTAT@': '%-20s' % repr(a.dt_stat), '@DTFIELD@': '%-19s' % repr(a.dt_field),
         }.items():
             text = text.replace(key, val)
         assert '@' not in text, 'unreplaced placeholder'

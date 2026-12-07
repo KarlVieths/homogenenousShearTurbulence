@@ -10,6 +10,10 @@ Stage 0b (added 2026-12-07) repeats the baseline box (always the baseline, whate
 one seed each (1001-1004), with the decks and the binary of the other stages: the reference of the box, orientation, edge and Reynolds-number
 comparisons (analyse.py).  Stage 0 itself, the seed ensemble at 30 degrees, is campaigns/square_seed_ensemble; 1d-B-t225 and 1d-B-t375 are the
 baseline at 22.5 and 37.5 degrees, so that all seven angles of the 7.5 degree grid of the small-box study (0 to 45) are on the baseline box.
+Three runs were added to stage 3a after the campaign had run, to probe the laminar threshold found at A_h = 6.06, theta = 0 (decay at 1500, survival at
+2000, one seed each): 3a-H45-Rc2000-t00 (the A_h = 4.5 box; seed 1101), 3a-B-Rc2000-t00-r2 (a second seed of the Re_c = 2000 run; 1102) and 3a-B-Rc1750-t00
+(Re_c = 1750; 1103).  They run to t = 2800, twice the window of the campaign, to see whether a turbulent run decays late: the manifest has a `t_max` column
+(1400 everywhere else) that make_runs.py writes into the deck and the cost estimate (steps, snapshots) uses.
 
 Every deck follows from Re_c, the three aspect ratios (box side / lambda_c), e and theta.  The filter is
 fixed at lambda_c = 2 pi/k_c = sqrt 3, so Re_c is set through nu, i.e. `re`:
@@ -45,8 +49,10 @@ MEM_GB_PER_MPT = 0.30                   # 22 GB for 73.3 M points, 40 GB for 133
 SNAP_GB = 0.7                           # one velocity snapshot at the baseline mesh
 SNAP_COUNT = 14                         # dt_field = 100 over t_max = 1400
 
+NOT_IN_DOCUMENT = ('3a-H45-Rc2000-t00', '3a-B-Rc2000-t00-r2', '3a-B-Rc1750-t00')   # runs added to the planning document's stages after the campaign ran (--check leaves them out, like stage 0b)
+
 COLUMNS = ['id', 'stage', 'theta_deg', 'A_xc', 'A_yc', 'A_zc', 'Re_c', 'e', 'Lx', 'Ly', 'Lz', 'nx', 'ny', 'nz',
-           're', 'S', 's2_amplitude', 'seed', 'gpus', 'est_wall_h', 'est_mem_gb', 'est_disk_gb']
+           're', 'S', 's2_amplitude', 'seed', 'gpus', 'est_wall_h', 'est_mem_gb', 'est_disk_gb', 't_max']
 
 
 def length(a):
@@ -66,7 +72,7 @@ def dealiased(n):
     return n
 
 
-def row(rid, stage, theta, A, re_c, e, seed, gpus=1, r_override=None):
+def row(rid, stage, theta, A, re_c, e, seed, gpus=1, r_override=None, t_max=T_MAX):
     """One run: A = (A_xc, A_yc, A_zc), the aspect ratios (box side / lambda_c)."""
     L = [length(a) for a in A]
     r = r_override if r_override else max(1.0, (re_c/3000.0)**0.75)
@@ -74,13 +80,13 @@ def row(rid, stage, theta, A, re_c, e, seed, gpus=1, r_override=None):
     th = math.radians(theta)
     S, S2 = (1.0, 0.0) if theta == 0 else (math.cos(th), math.sin(th))
     pts = 4.0*n[0]*n[1]*n[2]
-    steps = T_MAX/(DT0/r)
+    steps = t_max/(DT0/r)
     wall = steps*pts*NS_POINT/gpus/EFF[gpus]/3600.0
     snap = SNAP_GB*n[0]*n[1]*n[2]/(168.0*165*252)
     return dict(id=rid, stage=stage, theta_deg=theta, A_xc=A[0], A_yc=A[1], A_zc=A[2], Re_c=re_c, e=e,
                 Lx=L[0], Ly=L[1], Lz=L[2], nx=n[0], ny=n[1], nz=n[2], re=re_c/(LAMBDA_C**2), S=S, s2_amplitude=S2,
                 seed=seed, gpus=gpus, est_wall_h=wall, est_mem_gb=MEM_GB_PER_MPT*pts/1e6,
-                est_disk_gb=(SNAP_COUNT + 1)*snap)
+                est_disk_gb=(int(round(t_max/100.0)) + 1)*snap, t_max=t_max)      # a snapshot every 100 time units and the restart file
 
 
 def check_ranks(rw):
@@ -125,6 +131,12 @@ def stages(adopt, replicates):
     # 7.5 degrees took the seed 1003 that 22.5 degrees had before it was dropped (1d-B-t225 already is the baseline at 22.5); the other angles keep theirs.
     for th, tag, seed in ((0, 't00', 1001), (7.5, 't075', 1003), (15, 't15', 1002), (45, 't45', 1004)):
         rows.append(row(f'0b-B-{tag}', '0b', th, BASE, 3000, 0.3, seed, 1, None))
+    # added to stage 3a after the campaign ran (2026-12-07), to probe the threshold: Re_c = 2000, the survivor, in the smaller box (A_h = 4.5), then a
+    # second seed of it and Re_c = 1750 in the baseline box (BASE, not `adopt`); r = 1 for all three (the meshes of 1a-H45 and the baseline); to t = 2800.
+    # After everything else for the same reason as stage 0b, with seeds clear of all the others.
+    rows.append(row('3a-H45-Rc2000-t00', '3a', 0, H45, 2000, 0.3, 1101, 1, None, 2800.0))
+    rows.append(row('3a-B-Rc2000-t00-r2', '3a', 0, BASE, 2000, 0.3, 1102, 1, None, 2800.0))
+    rows.append(row('3a-B-Rc1750-t00', '3a', 0, BASE, 1750, 0.3, 1103, 1, None, 2800.0))
     # second seeds for the stages the error-bar factor R concerns (1-2): -r2 with seed + 100, -r3 with + 200, ...
     extra = []
     for rep in range(2, replicates + 1):
@@ -155,7 +167,7 @@ def write(rows, path):
 def check(rows, other):
     """Compare id, mesh, seed and gpus exactly and the lengths, re, S, s2 within 1e-9 with another manifest."""
     ref = {r['id']: r for r in csv.DictReader(open(other))}
-    mine = {r['id']: r for r in rows if r['stage'] != '0b'}      # the baseline rerun is not in the planning document
+    mine = {r['id']: r for r in rows if r['stage'] != '0b' and r['id'] not in NOT_IN_DOCUMENT}      # not in the planning document
     bad = 0
     for rid in sorted(set(ref) | set(mine)):
         if rid not in ref or rid not in mine:

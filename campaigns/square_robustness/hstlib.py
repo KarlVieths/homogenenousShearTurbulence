@@ -148,14 +148,21 @@ class Run:
                     uperpv=m['uperp_v']/q2, rho_pp=m['upar_uperp']/math.sqrt(m['upar2']*m['uperp2']),
                     E_low=m['elow'])
 
-    def stats(self, t0, block):
-        """(means, standard errors) for t >= t0; the errors from blocks of `block` time units (nan with < 3 blocks)."""
+    def cut(self, tend):
+        """Drop everything after t = tend (the same window for runs of different length)."""
+        m = self.t <= tend
+        self.t, self.vv = self.t[m], self.vv[m]
+        self.ser = {k: v[m] for k, v in self.ser.items()}
+
+    def stats(self, t0, block, t1=None):
+        """(means, standard errors) for t0 <= t <= t1 (default: to the end); the errors from blocks of `block` time units (nan with < 3 blocks)."""
         t, keys = self.t, list(self.ser)
-        sel = t >= t0
+        end = t[-1] if t1 is None else min(t1, t[-1])
+        sel = (t >= t0) & (t <= end)
         if sel.sum() < 10:
             return None, None
         res = self.derived({k: self.ser[k][sel].mean() for k in keys})
-        nb = int((t[-1] - t0)//block)
+        nb = int((end - t0)//block)
         err = {k: float('nan') for k in res}
         if nb >= 3:
             blocks = []
@@ -229,15 +236,15 @@ def line_ratio(freq, power, f0, width=1, back=0.1, gap=3):
     return float(line/power[sel].mean()) if sel else float('nan')
 
 
-def read_spectra(d, t_min):
-    """Average of the column spectra exz<i>.dat of a run whose averaging interval ends after t_min:
+def read_spectra(d, t_min, t_max=None):
+    """Average of the column spectra exz<i>.dat of a run whose averaging interval starts at or after t_min (and ends by t_max, if given):
     (kx, kz, E, number of files).  The files hold E(ix, iz) for ix = 0..nx, iz = -nz..nz with the ix > 0 modes counted twice."""
     acc, n, kx, kz = None, 0, None, None
     for f in sorted(glob.glob(os.path.join(d, 'statistics', 'spectra', 'exz*.dat'))):
         with open(f) as fh:
             head = fh.readline()
         m = re.search(r'over t =\s*([-0-9.eE+]+)\s*\.\.\s*([-0-9.eE+]+)', head)
-        if not m or float(m.group(1)) < t_min - 1e-9:
+        if not m or float(m.group(1)) < t_min - 1e-9 or (t_max is not None and float(m.group(2)) > t_max + 1e-9):
             continue
         a = np.loadtxt(f, ndmin=2)
         if acc is None:
