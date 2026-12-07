@@ -9,8 +9,10 @@ of the old campaign binary (its files in the run directory: box-height integrals
 units and named in a note.
 
 Baseline (the square box 10.5 x 2 sqrt 3 x 10.5, e = 0.3, Re_c = 3000): the runs given with --baseline (the in-progress
-square-box campaign, 0/15/30/45 deg) and the stage-0 runs of ../square_seed_ensemble/runs (30 deg), found by their
-parameters; at one angle the baseline is the mean of its runs.  sigma_seed is the seed-to-seed standard deviation of
+square-box campaign, 0/15/30/45 deg), the stage-0 runs of ../square_seed_ensemble/runs (30 deg) and the stage-0b runs
+runs/0b-B-t* (0/15/22.5/45 deg, the baseline box again with the binary and decks of this campaign), found by their
+parameters; at one angle the baseline is the mean of its runs.  The stage-0b runs also form a family of their own in the
+orientation table (x(theta) - x(0 deg) of the baseline).  sigma_seed is the seed-to-seed standard deviation of
 stage 0 (--sigma, the `sd` column of seed_ensemble.csv, rescaled to the normalised quantities); without it a
 difference is judged by the quoted errors (and --inflate multiplies those by R of stage 0, at least 1).
 
@@ -123,14 +125,15 @@ def main():
         if e.res is None:
             print(f'{rid}: t = {e.run.t[-1]:.0f}, shorter than the transient {a.transient:g}: skipped'); continue
         entries.append(e)
-    base_dirs = list(a.baseline) + ([d for d in glob.glob(os.path.join(a.stage0, '*'))] if a.stage0 else [])
+    base_dirs = (list(a.baseline) + ([d for d in glob.glob(os.path.join(a.stage0, '*'))] if a.stage0 else [])
+                 + sorted(glob.glob(os.path.join(HERE, a.runs, '0b-*'))))       # stage 0b: a baseline whatever --stages selects
     for d in base_dirs:
         if not have(d):
             if a.baseline and d in a.baseline:
                 print(f'baseline {d}: no hst.in with statistics/Runtimedata (or Runtimedata): ignored')
             continue
         try:
-            e = Entry(Run(d), '0', a)
+            e = Entry(Run(d), '0b' if os.path.basename(os.path.normpath(d)).startswith('0b-') else '0', a)
         except (OSError, ValueError, KeyError, IndexError) as ex:
             print(f'baseline {d}: not read ({ex})'); continue
         if e.res is not None and is_baseline_box(e.run):
@@ -141,7 +144,7 @@ def main():
         print('no run of the campaign has passed the transient yet'); return
     print(f'{len(entries)} runs, {len(base_all)} baseline runs (angles: '
           f'{sorted({round(b.run.theta, 1) for b in base_all})}), averages after t = {a.transient:g}, blocks of {a.block:g}\n')
-    old = [e.name for e in entries + base_all if e.run.layout == 'campaign']
+    old = list(dict.fromkeys(e.name for e in entries + base_all if e.run.layout == 'campaign'))
     if old:
         print(f'note: {", ".join(old)} read in the layout of the old campaign binary (files in the run directory, box-height\n'
               '      integrals, production_filter.md section 5), converted to the units of main; that binary left the (0,0)\n'
@@ -168,7 +171,7 @@ def main():
         return delta/se, ('ok' if abs(delta) <= 2.8*se else 'DIFF')
 
     # --- per run: results.csv, blocks.csv
-    allrows = entries + base_all
+    allrows = entries + [b for b in base_all if b.name not in {e.name for e in entries}]     # a stage-0b run is in both lists
     with open(os.path.join(out, 'results.csv'), 'w') as f:
         f.write('id,stage,seed,theta,Re_c,e,Lx,Ly,Lz,t_end,done,tau_q2,' + ','.join(QUANT) + ',' + ','.join('se_' + k for k in QUANT)
                 + ',' + ','.join(k + '_w2' for k in QUANT) + '\n')

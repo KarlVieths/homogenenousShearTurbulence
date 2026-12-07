@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Queue the robustness campaign on HoreKA2: stage 0 (the seed ensemble) and stages 1a to 3b, 34 runs.  Run it on a login node
+# Queue the robustness campaign on HoreKA2: stage 0 (the seed ensemble), stage 0b (the baseline box again at 0, 15, 22.5 and 45 degrees)
+# and stages 1a to 3b, 38 runs.  Run it on a login node
 # after ./build.sh.  It checks everything it can, copies the two campaign folders to the workspace, shows the plan (jobs, time
 # limits, node-hours), asks once, and submits.  Settings: campaign.conf.
 #
 #   ./run_campaign.sh              the whole campaign
 #   ./run_campaign.sh --dry-run    the plan and the checks only, nothing is submitted
 #   ./run_campaign.sh --yes        without the question (for  ./build.sh && ./run_campaign.sh --yes)
-#   ./run_campaign.sh --stages 0   only these stages (0 1a 1b 1c 1d 1e 2 3a 3b, comma-separated), e.g. to look at stage 0 first
+#   ./run_campaign.sh --stages 0   only these stages (0 0b 1a 1b 1c 1d 1e 2 3a 3b, comma-separated), e.g. to look at stage 0 first;
+#                                  0 and 0b need no gate and may be queued together
 #   ./run_campaign.sh --status     the state of every run and of the queue
 #   ./run_campaign.sh --test       the 8-minute tests (stage 0, and one run of each kind of grid for s/step and memory) instead
 #   ./run_campaign.sh --again      also retry the runs marked FAILED
@@ -22,7 +24,7 @@ cd "$ROOT" || exit 1
 # shellcheck disable=SC1091
 . "$ROOT/campaign-lib.sh"
 
-ALL_STAGES=0,1a,1b,1c,1d,1e,2,3a,3b
+ALL_STAGES=0,0b,1a,1b,1c,1d,1e,2,3a,3b
 STAGES=$ALL_STAGES; DRY=0; YES=0; STATUS=0; TEST=0; AGAIN=0
 while [ $# -gt 0 ]; do
   case $1 in
@@ -93,7 +95,13 @@ sync_folders() {
       cp -a -n "$src/." "$dst/" 2>/dev/null
     fi
     if [ -e "$src/manifest.csv" ] && ! cmp -s "$src/manifest.csv" "$dst/manifest.csv"; then
-      note "$c: the manifest on the workspace differs from the repository's (kept: regenerated with make_manifest.py?)"
+      # a repository manifest that only adds rows to the workspace's (stage 0b, replicates) is taken; any other difference is kept and reported
+      if python3 -c 'import csv, sys; n = list(csv.DictReader(open(sys.argv[1]))); o = list(csv.DictReader(open(sys.argv[2]))); sys.exit(0 if len(n) > len(o) and n[:len(o)] == o else 1)' "$src/manifest.csv" "$dst/manifest.csv"; then
+        cp "$src/manifest.csv" "$dst/manifest.csv"
+        note "$c: the manifest on the workspace was extended with the repository's new rows (the rows already there are unchanged)"
+      else
+        note "$c: the manifest on the workspace differs from the repository's (kept: regenerated with make_manifest.py?)"
+      fi
     fi
   done
 }
@@ -150,14 +158,14 @@ EOF
 fi
 
 # ---------------------------------------------------------------- the plan
-rest=; for s in ${STAGES//,/ }; do [ "$s" = 0 ] || rest="$rest,$s"; done; rest=${rest#,}
-gated=; case ",$STAGES," in *,0,*) [ -n "$rest" ] && gated=1;; esac
+first=; rest=; for s in ${STAGES//,/ }; do case $s in 0|0b) first="$first,$s";; *) rest="$rest,$s";; esac; done; first=${first#,}; rest=${rest#,}
+gated=; case ",$STAGES," in *,0,*) [ -n "$rest" ] && gated=1;; esac       # stage 0b needs neither gate: only stage 0 with later stages asks
 needs_acks=stage0
 for s in ${rest//,/ }; do case $s in 1d|2|3a|3b) needs_acks=stage0,stage1;; esac; done
 [ -n "$rest" ] && case ",$rest," in *,3b,*) [ "$GPUS_3B" = manifest ] && needs_acks=$needs_acks,nccl;; esac
 
 groups=()
-case ",$STAGES," in *,0,*) groups+=(0);; esac
+[ -n "$first" ] && groups+=("$first")
 [ -n "$rest" ] && groups+=("$rest")
 
 cd "$RB" || exit 1

@@ -1,7 +1,7 @@
 # Robustness campaign: the production filter in HST (stages 1a to 3b), HoreKA2
 
 Does the filtered flow depend only on Re_c and e once the box is large enough?  30 runs in eight stages (0.45 TB of
-output), each changing one thing from the baseline: the square box (A_h = 6.06, A_yc = 2, e = 0.3, Re_c = 3000; the box
+output), plus the baseline again (stage 0b, 4 runs) and the seed ensemble (stage 0, 4 runs), each changing one thing from the baseline: the square box (A_h = 6.06, A_yc = 2, e = 0.3, Re_c = 3000; the box
 of `campaigns/square_seed_ensemble`).  Plan, decks, criteria and the checklist are those of the planning document
 "Robustness campaign - production filter in HST" (24 Nov 2026).
 
@@ -18,7 +18,7 @@ See "Cost on HoreKA2" below; the A100 column of the stage table is the document'
 
 ```
 ./build.sh              # one binary per GPU partition, each built and tested on a node of its kind; waits; exit status 0 only if all are good
-./run_campaign.sh       # checks, copies the two campaign folders to the workspace, shows the plan (jobs, limits, node-hours), asks once, queues all 34 runs
+./run_campaign.sh       # checks, copies the two campaign folders to the workspace, shows the plan (jobs, limits, node-hours), asks once, queues all 38 runs
 ```
 
 `./build.sh && ./run_campaign.sh --yes` leaves out the question.  After that nothing needs you until the jobs have run (chained continuations
@@ -34,10 +34,12 @@ Not tested on HoreKA2 yet: the scripts were run here against a stand-in for Slur
 **Stage 0 is not here**: it is the seed ensemble, `campaigns/square_seed_ensemble/` (its four runs are the document's
 `square_th30_s101` to `s104`; checked: mesh 168 x 165 x 252, L = 10.5 x 2 sqrt 3 x 10.5, re = 1000, S = cos 30 deg, s2 = sin 30 deg, e = 0.3,
 seeds 101-104 as in the document's manifest).  It runs first and independently.  Its result (`seed_ensemble.csv`: sigma_seed and R) is the
-input of the analysis here.  The baseline runs at 0, 15, 30 and 45 deg are those of the in-progress square-box campaign and are not rerun.
+input of the analysis here.  The baseline runs at 0, 15, 30 and 45 deg were planned to be those of the in-progress square-box campaign and not rerun.  Since 2026-12-07 **stage 0b** runs the baseline box again at
+0, 15, 22.5 and 45 deg with the binary and the decks of this campaign ("Stage 0b" below); the 30 deg baseline is stage 0 (four seeds).
 
 | stage | purpose | varies | runs | GPU-h (A100, document) | starts after |
 |---|---|---|---|---|---|
+| 0b | baseline again | the baseline box at theta = 0, 15, 22.5, 45 (one seed each) | 4 | 46 (estimate: 4 x 11.5) | none |
 | 1a | convergence in A_h | A_h = 3, 4.5, 9 (theta 0, 30) | 6 | 70 | stage 0 |
 | 1b | convergence in A_yc | A_yc = 1.5, 3 | 4 | 52 | 0 |
 | 1c | A_xc != A_zc | 9 x 2 x 6 | 2 | 34 | 0 |
@@ -387,6 +389,24 @@ The plan (`./submit.py ... --dry-run --speed <factor>`) prints, per job, its nod
 * **If stage 0 gives R >= 2**: more seeds per point, `python3 make_manifest.py --replicates 2` (stages 1-2 get `-r2` rows with seeds + 100), or longer runs,
   `python3 make_runs.py --tmax 2000`.  **If stage 1 adopts another box**, `python3 make_manifest.py --adopt <A_xc> <A_yc> <A_zc>` and `make_runs.py` regenerate 1d, 2-B, 3a, 3b-B
   for it (a deck whose run has output is not overwritten without `--force`).
+
+## Stage 0b: the baseline again
+
+The comparisons of the analysis (box convergence, orientation, edge, Reynolds number) need the baseline box at the same angle.  Stage 0b runs it: A_h = 6.06, A_yc = 2, mesh 168 x 165 x 252, e = 0.3,
+Re_c = 3000, theta = 0, 15, 22.5 and 45 deg, one seed each (1001 to 1004), the same decks (generated from the same template and the same amplitude rule), binary and output layout as the other stages: `runs/0b-B-t00`,
+`0b-B-t15`, `0b-B-t225`, `0b-B-t45`, each with `statistics/`, `fields/`, `p_fields/`, `run-<jobid>.log` and the marker files, and the job logs in `logs/`.  Stage 0 (the four seeds at 30 deg) is the baseline at 30 deg.
+The 22.5 deg run repeats the case of `1d-B-t225` with another seed, so it also measures the seed scatter at a second angle.
+
+Cost on a B200, measured on the same mesh: about 3.3 h and 8.3 GB of GPU memory per run, so about 13 GPU-hours for the four (about 14 GB of output each).  The stage needs no gate and no other stage:
+
+```
+cd $HST_ROOT && git pull
+$HST_ROOT/run_campaign.sh --dry-run --stages 0b      # also adds the four rows to the workspace's manifest and the four decks to its runs/
+$HST_ROOT/run_campaign.sh --stages 0b
+```
+
+`analyse.py` takes the stage-0b runs as baseline runs (found in `runs/0b-B-t*` by their parameters, whatever `--stages` selects) and, in the orientation table, as a family of their own (x(theta) - x(0 deg) of the baseline).
+`./status.py` and `./run_campaign.sh --status` list the stage like the others.
 
 ## Stage 3a: stopping a run that has gone laminar
 
