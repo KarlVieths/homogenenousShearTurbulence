@@ -10,7 +10,7 @@ units and named in a note.
 
 Baseline (the square box 10.5 x 2 sqrt 3 x 10.5, e = 0.3, Re_c = 3000): the runs given with --baseline (the in-progress
 square-box campaign, 0/15/30/45 deg), the stage-0 runs of ../square_seed_ensemble/runs (30 deg) and the stage-0b runs
-runs/0b-B-t* (0/15/22.5/45 deg, the baseline box again with the binary and decks of this campaign), found by their
+runs/0b-B-t* (0/7.5/15/45 deg, the baseline box again with the binary and decks of this campaign), found by their
 parameters; at one angle the baseline is the mean of its runs.  The stage-0b runs also form a family of their own in the
 orientation table (x(theta) - x(0 deg) of the baseline).  sigma_seed is the seed-to-seed standard deviation of
 stage 0 (--sigma, the `sd` column of seed_ensemble.csv, rescaled to the normalised quantities); without it a

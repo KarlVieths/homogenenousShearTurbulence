@@ -9,7 +9,7 @@
 Needs HST_ACCOUNT and HST_PARTITION (or --account, --partition) for anything but --dry-run; HST_ROOT (default: the repository this
 folder sits in, else ~/hst) and HST_TEST_PARTITION (a development partition for --test).  ../../run_campaign.sh calls this script.
 Stage 0 is the seed ensemble of ../square_seed_ensemble (four runs of the baseline box, ids s0-<run>); it needs no gate, and neither has
-stage 0b, the baseline box again at 0, 15, 22.5 and 45 degrees (ids 0b-B-t..., one seed each, in runs/ like the other stages).
+stage 0b, the baseline box again at 0, 7.5, 15 and 45 degrees (ids 0b-B-t..., one seed each, in runs/ like the other stages).
 Single-GPU runs go four to a node-job (the job
 script runs one per GPU; the runs of a job are chosen of similar length, as a job ends when its longest run does);
 a run of G GPUs gets a job of its own (RUN_GPUS = G).  Every job asks for the whole node, unless --exact-gpus.

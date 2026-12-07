@@ -6,10 +6,10 @@
     python3 make_manifest.py --replicates 2        # a second seed per point in stages 1-2 (stage 0 gave R >= 2)
     python3 make_manifest.py --check manifest_document.csv      # compare with the manifest of the planning document (stage 0b is not in it)
 
-Stage 0b (added 2026-12-07) repeats the baseline box (always the baseline, whatever --adopt says) at theta = 0, 15, 22.5 and 45 degrees,
+Stage 0b (added 2026-12-07) repeats the baseline box (always the baseline, whatever --adopt says) at theta = 0, 7.5, 15 and 45 degrees,
 one seed each (1001-1004), with the decks and the binary of the other stages: the reference of the box, orientation, edge and Reynolds-number
-comparisons (analyse.py).  Stage 0 itself, the seed ensemble at 30 degrees, is campaigns/square_seed_ensemble.  The 22.5 degree run repeats
-the case of 1d-B-t225 with another seed.
+comparisons (analyse.py).  Stage 0 itself, the seed ensemble at 30 degrees, is campaigns/square_seed_ensemble; 1d-B-t225 and 1d-B-t375 are the
+baseline at 22.5 and 37.5 degrees, so that all seven angles of the 7.5 degree grid of the small-box study (0 to 45) are on the baseline box.
 
 Every deck follows from Re_c, the three aspect ratios (box side / lambda_c), e and theta.  The filter is
 fixed at lambda_c = 2 pi/k_c = sqrt 3, so Re_c is set through nu, i.e. `re`:
@@ -121,9 +121,10 @@ def stages(adopt, replicates):
     for k, (rid, st, th, A, rc, e, g, ro) in enumerate(spec):
         rows.append(row(rid, st, th, A, rc, e, 201 + k, g, ro))
     # stage 0b, after everything else so that no seed of the runs above moves: the baseline box (not `adopt`) at four angles, one
-    # seed each; the seeds 1001-1004 are clear of stage 0 (101-104), the stages above (201-230) and the replicate seeds (301, 401, ...)
-    for k, (th, tag) in enumerate(((0, 't00'), (15, 't15'), (22.5, 't225'), (45, 't45'))):
-        rows.append(row(f'0b-B-{tag}', '0b', th, BASE, 3000, 0.3, 1001 + k, 1, None))
+    # seed each; the seeds 1001-1004 are clear of stage 0 (101-104), the stages above (201-230) and the replicate seeds (301, 401, ...).
+    # 7.5 degrees took the seed 1003 that 22.5 degrees had before it was dropped (1d-B-t225 already is the baseline at 22.5); the other angles keep theirs.
+    for th, tag, seed in ((0, 't00', 1001), (7.5, 't075', 1003), (15, 't15', 1002), (45, 't45', 1004)):
+        rows.append(row(f'0b-B-{tag}', '0b', th, BASE, 3000, 0.3, seed, 1, None))
     # second seeds for the stages the error-bar factor R concerns (1-2): -r2 with seed + 100, -r3 with + 200, ...
     extra = []
     for rep in range(2, replicates + 1):

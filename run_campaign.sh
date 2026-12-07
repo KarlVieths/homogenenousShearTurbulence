@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Queue the robustness campaign on HoreKA2: stage 0 (the seed ensemble), stage 0b (the baseline box again at 0, 15, 22.5 and 45 degrees)
+# Queue the robustness campaign on HoreKA2: stage 0 (the seed ensemble), stage 0b (the baseline box again at 0, 7.5, 15 and 45 degrees)
 # and stages 1a to 3b, 38 runs.  Run it on a login node
 # after ./build.sh.  It checks everything it can, copies the two campaign folders to the workspace, shows the plan (jobs, time
 # limits, node-hours), asks once, and submits.  Settings: campaign.conf.

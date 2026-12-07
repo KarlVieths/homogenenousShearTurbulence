@@ -35,11 +35,11 @@ Not tested on HoreKA2 yet: the scripts were run here against a stand-in for Slur
 `square_th30_s101` to `s104`; checked: mesh 168 x 165 x 252, L = 10.5 x 2 sqrt 3 x 10.5, re = 1000, S = cos 30 deg, s2 = sin 30 deg, e = 0.3,
 seeds 101-104 as in the document's manifest).  It runs first and independently.  Its result (`seed_ensemble.csv`: sigma_seed and R) is the
 input of the analysis here.  The baseline runs at 0, 15, 30 and 45 deg were planned to be those of the in-progress square-box campaign and not rerun.  Since 2026-12-07 **stage 0b** runs the baseline box again at
-0, 15, 22.5 and 45 deg with the binary and the decks of this campaign ("Stage 0b" below); the 30 deg baseline is stage 0 (four seeds).
+0, 7.5, 15 and 45 deg with the binary and the decks of this campaign ("Stage 0b" below); the 30 deg baseline is stage 0 (four seeds), 22.5 and 37.5 deg are stage 1d.
 
 | stage | purpose | varies | runs | GPU-h (A100, document) | starts after |
 |---|---|---|---|---|---|
-| 0b | baseline again | the baseline box at theta = 0, 15, 22.5, 45 (one seed each) | 4 | 46 (estimate: 4 x 11.5) | none |
+| 0b | baseline again | the baseline box at theta = 0, 7.5, 15, 45 (one seed each) | 4 | 46 (estimate: 4 x 11.5) | none |
 | 1a | convergence in A_h | A_h = 3, 4.5, 9 (theta 0, 30) | 6 | 70 | stage 0 |
 | 1b | convergence in A_yc | A_yc = 1.5, 3 | 4 | 52 | 0 |
 | 1c | A_xc != A_zc | 9 x 2 x 6 | 2 | 34 | 0 |
@@ -393,9 +393,9 @@ The plan (`./submit.py ... --dry-run --speed <factor>`) prints, per job, its nod
 ## Stage 0b: the baseline again
 
 The comparisons of the analysis (box convergence, orientation, edge, Reynolds number) need the baseline box at the same angle.  Stage 0b runs it: A_h = 6.06, A_yc = 2, mesh 168 x 165 x 252, e = 0.3,
-Re_c = 3000, theta = 0, 15, 22.5 and 45 deg, one seed each (1001 to 1004), the same decks (generated from the same template and the same amplitude rule), binary and output layout as the other stages: `runs/0b-B-t00`,
-`0b-B-t15`, `0b-B-t225`, `0b-B-t45`, each with `statistics/`, `fields/`, `p_fields/`, `run-<jobid>.log` and the marker files, and the job logs in `logs/`.  Stage 0 (the four seeds at 30 deg) is the baseline at 30 deg.
-The 22.5 deg run repeats the case of `1d-B-t225` with another seed, so it also measures the seed scatter at a second angle.
+Re_c = 3000, theta = 0, 7.5, 15 and 45 deg, one seed each (1001 to 1004), the same decks (generated from the same template and the same amplitude rule), binary and output layout as the other stages: `runs/0b-B-t00`,
+`0b-B-t075`, `0b-B-t15`, `0b-B-t45`, each with `statistics/`, `fields/`, `p_fields/`, `run-<jobid>.log` and the marker files, and the job logs in `logs/`.  Stage 0 (the four seeds at 30 deg) is the baseline at 30 deg.
+With stage 1d (22.5 and 37.5 deg, the baseline box at the adopted box) and stage 0 (30 deg) the baseline box then has all seven angles of the 7.5 deg grid of the small-box study (`doc.production/assets/campaign/box_3x2x1`), 0 to 45 deg.
 
 Cost on a B200, measured on the same mesh: about 3.3 h and 8.3 GB of GPU memory per run, so about 13 GPU-hours for the four (about 14 GB of output each).  The stage needs no gate and no other stage:
 
