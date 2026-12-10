@@ -280,6 +280,45 @@ spectra, VTK; in the axis convention of `hst`) is documented in
 [post/cpl/README.md](post/cpl/README.md), including the layout of the binary
 spectra files.
 
+### Two-point correlations
+
+`python3 -m post.python twopoint` (`post/python/tools/twopoint.py`) computes the
+two-point correlation tensor `R_ij(dx, dy, dz) = <u_i(x) u_j(x + r)>` of the velocity
+fluctuation (box mean removed, as above) from the snapshots, averaged over the box
+and over snapshots, in two steps.  The first reads the snapshots column by column
+from disk (memory map) and forms, for every `(kx, kz)`, the lagged cross-spectra
+`<conj(u_i(y)) u_j(y + m dy)>_y` with the shear-periodic image of the solver's
+ghost rows (all rows used for every lag), and keeps only the sums over `kz`, over
+`kx` and over both, and the whole `(kx, kz)` plane at a few lags, in one `.npz`.
+It needs numpy only and no GPU; for large meshes it is a small CPU job
+(`post/python/twopoint.sbatch`, for the HoreKA2 `dev-cpu` queue):
+
+```bash
+python3 -m post.python twopoint <run dir> --t-min 100 --workers 16 -o twopoint.npz
+```
+
+The second step needs no deck, only the `.npz`, and runs anywhere:
+
+```bash
+python3 -m post.python twopoint --export twopoint.npz --outdir out [--frame both] [--plot]
+```
+
+It writes the cuts along x, y, z (`cut_x.csv`, ...: `r`, `r/Lz`, the nine `R_ij`, the
+correlation coefficients `R_ij / sqrt(R_ii(0) R_jj(0))` and the standard errors over
+the snapshots), the maps `(dx, dy)`, `(dy, dz)` and `(dx, dz)` (`maps.npz`) and, with
+`matplotlib`, figures.  The real-space values come from an exact inverse transform
+(the correlation is band-limited; `--oversample` only refines the grid).  With
+`--frame shear` the components and the cuts are rotated to the mean-shear direction
+`(S, S2)` (`u_par`, `u_perp`; cuts along and across it).  The run prints, for each
+snapshot, `R(0)` against the run-time variances (they agree to the digits printed) and the
+continuity ratio of the periodic image (about 1; tens if `ly` or the shifts were wrong).
+Cost: about 100 CPU-seconds per snapshot of the 0.7 GB size (168 x 165 x 252) for the
+default lags 0 ... Ly/2, proportional to columns x rows x lags (`--dy-stride`, `--dy-max`).
+The standard errors assume independent snapshots, the y points must be uniform, and
+`--remove-plane-mean` removes the whole (0,0) column (`u00(y)`, `w00(y)`) instead of the
+box mean alone.  `tests/test_twopoint.py` checks everything against a brute-force
+correlation in physical space (machine precision).
+
 ## Tests
 
 ```bash
@@ -296,6 +335,10 @@ tests/run_tests.sh build-cpu 2         # or build-gpu; second argument: ranks
   treatment of the mean-shear advection (second order in dy, FINDINGS.md),
   4e-9 with `exact_shift = .true.`; also with constant and oscillating
   spanwise shear S2 (4e-9).
+- `tests/test_twopoint.py` (python, numpy; also run by `run_tests.sh`): the two-point
+  correlation tool against a brute-force correlation in physical space, on synthetic
+  snapshots in the real file format with a shear-periodic image displaced by whole grid
+  cells (cuts, maps, negative lags, standard errors, rotation), round-off.
 - `test_kelvin_s2`: one Fourier column as a time series, with the production
   filter and an oscillating S2 (13 decks: 10 periods, kx = 0 and kx != 0,
   G = 0, 0.2-0.4 and 1, S T = 1.75 to 14, S2 switched on late, and four

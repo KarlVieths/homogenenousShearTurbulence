@@ -48,6 +48,10 @@ def main(argv=None) -> int:
         print("run `python3 -m post.python --list` for the available tools", file=sys.stderr)
         return 2
 
+    # A tool that works on its own output files (twopoint --export) needs no deck.
+    if getattr(tool, "deckless", lambda args: False)(argv):
+        return tool.run(None, argv)
+
     # Determine the deck.  An explicit first positional that looks like a run
     # directory or a namelist file is consumed and used verbatim.  Otherwise we
     # look for ``hst.in`` in the current directory, then walk up from each

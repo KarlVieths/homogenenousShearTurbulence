@@ -73,6 +73,14 @@ run "$np" test_conservation pressure.in
 run "$np" test_conservation conservation_strip.in
 run "$np" test_stokes stokes.in
 run "$np" test_stats pressure.in
+# the two-point correlation tool of post/python against a brute-force correlation in physical space
+if python3 -c "import numpy" 2>/dev/null; then
+  echo "--- test_twopoint.py (python, numpy)"
+  python3 "$here/tests/test_twopoint.py" | tail -n 2
+  [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+else
+  echo "    (test_twopoint.py skipped: numpy not available)"
+fi
 rm -rf "$work"
 [ $status -eq 0 ] && echo "ALL PASSED" || echo "SOME FAILED"
 exit $status

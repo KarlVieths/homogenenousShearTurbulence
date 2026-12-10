@@ -148,9 +148,15 @@ def read_field(path: str | Path) -> Field:
     w = interior[..., 1]
     vel = np.stack([u, v, w], axis=-1)
 
+    h = _make_header(hdr, head_bytes)
+    return Field(path=path, vel=vel, header=h, time=h.time)
+
+
+def _make_header(hdr: dict, head_bytes: bytes) -> Header:
+    """The :class:`Header` of a velocity file from its parsed text and raw-double parts."""
     r = _parse_header_raw(head_bytes)
-    h = Header(
-        nx=nx, ny=nyc, nz=nzc,
+    return Header(
+        nx=int(hdr["nx"]), ny=int(hdr["ny"]), nz=int(hdr["nz"]),
         alpha0=float(hdr.get("alpha0", 0.0)), beta0=float(hdr.get("beta0", 0.0)),
         re=float(hdr.get("Re", 0.0)), htcoeff=float(hdr.get("htcoeff", -1.0)),
         t_field=float(hdr.get("t_field", 0.0)),
@@ -158,7 +164,25 @@ def read_field(path: str | Path) -> Field:
         S2=float(r.get("S2", 0.0)), gamma_x=float(r.get("gamma_x", 0.0)),
         gamma_y=float(r.get("gamma_y", 0.0)),
     )
-    return Field(path=path, vel=vel, header=h, time=h.time)
+
+
+def read_header(path: str | Path, nbytes: int = 65536) -> tuple[Header, int]:
+    """Read only the header of a velocity file: ``(Header, payload_offset)``.
+
+    ``payload_offset`` is the byte offset of the ``complex128`` array, so a
+    caller can ``np.memmap`` the payload and touch only the part it needs
+    (:func:`read_field` reads the whole file).
+    """
+    path = Path(path)
+    with open(path, "rb") as fh:
+        b = fh.read(nbytes)
+    head_bytes, off, hdr = _find_header(b)
+    if off == 0:
+        raise ValueError(
+            f"{path} has no 'Vfield=' header in its first {nbytes} bytes "
+            "(not a velocity field)."
+        )
+    return _make_header(hdr, head_bytes), off
 
 
 def read_pressure(path: str | Path, cfg=None, ref_field: Field | None = None,
