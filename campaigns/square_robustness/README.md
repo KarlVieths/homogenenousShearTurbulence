@@ -63,6 +63,7 @@ input of the analysis here.  The baseline runs at 0, 15, 30 and 45 deg were plan
 | `status.py` | state, t, s/step, q2 and the laminar check of every run; `--summary` counts per stage |
 | `../../build.sh`, `../../run_campaign.sh`, `../../campaign.conf` | the two commands above and their settings (`../../campaign-lib.sh` is shared code) |
 | `analyse.py`, `hstlib.py` | the per-run statistics and the comparisons of the document (below) |
+| `twopoint_campaign.sbatch` | the two-point correlations (`post/python twopoint`) of every run in one dev-cpu job, restartable (below) |
 
 ## How to run it: three steps
 
@@ -492,6 +493,26 @@ of the same run give the same series, and `analyse.py`, `analyse_seeds.py`, `sta
 advection's half on every mode, the production's half scaled by G, `hst_pressure.f90`).  Before, it was -2 (...) v in every column, so in the columns with G < 1 the rapid
 pressure of a filtered run was too large by up to a factor 2; the velocity was not affected.  Pressure files of filtered runs made with an older binary (the in-progress
 square-box runs) should be recomputed from the velocity (`build-*/postpro`, which uses the deck's `&production`); `post/cpl` (`compute_pressure`, budgets) does not know G.
+
+## Two-point correlations of all runs (`twopoint_campaign.sbatch`, 2026-12-10)
+
+R_ij(dx, dy, dz) of the velocity fluctuations from the full-field snapshots (`fields/`), for the comparison with Sekimoto, Dong and Jimenez (2016); the tool is
+`post/python/tools/twopoint.py` (README of the repository, "Two-point correlations").  One job goes through the runs one after the other (the dev partitions allow one job at
+a time): about 9 CPU-hours for the 37 runs of `manifest.csv` (560 snapshots, 500 GB, estimated from one measured run), so 20 to 40 minutes on 32 cores; the results, one
+`<id>.npz` per run, are ~5 GB.
+
+```
+cd $CAMPAIGN_DIR/square_robustness && mkdir -p twopoint && cd twopoint     # logs and results land here
+export HST_ROOT=~/hst-tools/hst
+module load <the module with numpy>                                         # inherited by the job
+sbatch --account=$HST_ACCOUNT --partition=dev-cpu --export=ALL $HST_ROOT/campaigns/square_robustness/twopoint_campaign.sbatch
+```
+
+Restartable: a finished `<id>.npz` is skipped, a result gets its name only when the run is complete; if the 55 minutes are not enough, submit again.  `IDS="<id> <id>"` selects runs
+(and their order), `T_MIN`/`T_MAX` the snapshot window (default `T_MIN=99`: all snapshots), `EXTRA="--remove-plane-mean"` options of the tool (the variables are listed in the script).
+The log of each run ends with the check of R(0) against `variances_runtime.dat`, the wrap-continuity ratio of every snapshot (about 1; the tool warns above 3).  A failed run (no
+snapshot, unreadable file) is reported at the end and does not stop the others; the exit status is then 1.  Tested here with a stub setup of three small runs (success, a corrupt
+snapshot, a run without snapshots, restart, `IDS`); not tested on HoreKA2 (the single-run job, `post/python/twopoint.sbatch`, ran there on 2026-12-10: `0b-B-t00`, 42 s on 16 cores).
 
 ## What was tested here, what was not
 
