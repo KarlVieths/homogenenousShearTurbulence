@@ -64,6 +64,7 @@ input of the analysis here.  The baseline runs at 0, 15, 30 and 45 deg were plan
 | `../../build.sh`, `../../run_campaign.sh`, `../../campaign.conf` | the two commands above and their settings (`../../campaign-lib.sh` is shared code) |
 | `analyse.py`, `hstlib.py` | the per-run statistics and the comparisons of the document (below) |
 | `twopoint_campaign.sbatch` | the two-point correlations (`post/python twopoint`) of every run in one dev-cpu job, restartable (below) |
+| `horeka2_2node.slurm`, `submit_2node.py` | stage 4, the one run on two nodes (Re_c = 30,000): its job script (resume, chaining, STOP file, GPU-memory log) and its submit helper; `submit.py` and `run_campaign.sh` leave it alone ("Stage 4", below) |
 
 ## How to run it: three steps
 
@@ -513,6 +514,56 @@ Restartable: a finished `<id>.npz` is skipped, a result gets its name only when 
 The log of each run ends with the check of R(0) against `variances_runtime.dat`, the wrap-continuity ratio of every snapshot (about 1; the tool warns above 3).  A failed run (no
 snapshot, unreadable file) is reported at the end and does not stop the others; the exit status is then 1.  Tested here with a stub setup of three small runs (success, a corrupt
 snapshot, a run without snapshots, restart, `IDS`); not tested on HoreKA2 (the single-run job, `post/python/twopoint.sbatch`, ran there on 2026-12-10: `0b-B-t00`, 42 s on 16 cores).
+
+## Stage 4: one run at Re_lambda = 100 on two nodes (added 2026-12-14)
+
+**Why.**  The database overlaps Sekimoto, Dong and Jimenez (2016) only at Re_lambda = 50 (Re_c = 6000 gives 45); one more point at Re_lambda = 100 for them and for the channel flows.
+Re_lambda = (q2/3) sqrt(15/(nu eps)) was measured at 32.2 (Re_c = 3000) and 45.4 (Re_c = 6000), so Re_lambda ~ Re_c^0.496 and Re_lambda = 100 needs Re_c ~ 29,500: **Re_c = 30,000**
+(nu = 1e-4, `re` = 10000, extrapolated by a factor 5 in Re_c: the value of Re_lambda is a prediction, read it off the run).  Run `4-H45-Rc30000-t00`: A_h = 4.5, A_yc = 2, e = 0.3, theta = 0, seed 1201.
+
+**The box and the length** (the statistics of the existing runs, `analyse.py`): the transient is over by t = 50-100 (so t0 = 100), the integral time of q2 is 7-10, snapshots 25 apart are
+practically independent, and the scatter of a window mean falls as sqrt(2 tau / T) with the volume.  The 4.5 box has 1.35 times the scatter of the 6.06 box at equal T (volume), so for the accuracy
+that T = 300 gives at 6.06 (q2, eps 1 %, Re_lambda 0.5 %, S* and <uv>/q2 0.15 %) the 4.5 box needs **T = 550: t_max = 650** (the transient t < 100 is discarded).  One-point statistics and the
+correlations at r < 1-2 agree between the two boxes in the pairs run so far (0b-B / 1a-H45 at Re_c = 3000, 3b-B / 3b-H45 at 6000); the streamwise rho_uu tail beyond r ~ 2 is about twice as
+large in the 4.5 box, so **the tail of R_uu(dx) is the one quantity not to take from this run**.  `dt_field = 25` (a new column `dt_field` of the manifest, default 100 for the other runs; the decks
+of the 37 other runs are unchanged): 26 snapshots (t = 25, 50, ..., 650; none at t = 0), 23 with t >= 100.
+
+**The grid and the two nodes.**  Mesh 703 x 926 x 1052 (the rule 701 x 925 x 1052 does not fit: the code needs nx + 1 divisible by the 4 x-z pencils of a node and ny by the number of nodes, with at
+least 8 rows per slab; otherwise it falls back silently to one slab and exchanges across the nodes, 3 times slower in the A100 benchmark of `FINDINGS.md`); nz = 1052 pads to 3 nz -> 4096 in z.  N4 = 2.74 G
+points, 4 pencils x 2 slabs of 463 rows, **103 GB per GPU of 186**.  `make_manifest.py` and `check.py` check the divisibility; the job script checks it again and sets `npy = 2` in the deck explicitly
+(an explicit `npy` aborts when the grid does not fit, `npy = 0` would not).
+
+**Cost** (`PERFORMANCE_B200.md`, 2.33 ns per point and step per B200, dt = 0.0070 / r^p with p = 1.0, 1.2, 1.4 and r = 5.62, parallel efficiency 90, 80, 65 % from the 2-node A100 benchmark):
+
+| | steps | GPU-h | node-h | wall on 2 nodes | segments of 48 h |
+|---|---|---|---|---|---|
+| low | 0.52 M | 1030 | 257 | 5.4 days | 3 |
+| central | 0.74 M | 1640 | 409 | 8.5 days | 5 |
+| high | 1.04 M | 2840 | 710 | 14.8 days | 8 |
+
+(`manifest.csv` carries the A100 model, 524 h on 8 A100, which is not the B200 figure.)  The first segment is the pilot: its s/step and dt (`Runtimedata`) fix the exponent; look at them
+before the second segment starts, and stop the chain (`touch runs/4-H45-Rc30000-t00/STOP`) if the high case is the one.  Disk: 66 GB per velocity snapshot x 26 + the restart file 66 GB = **1.85 TB**,
+plus the pressure files (1/3 more, 0.6 TB; the deck has no switch for them, `dt_field` sets both); the snapshots with t < 100 (t = 25, 50, 75) can be deleted.  Post-processing: `twopoint` takes about
+5.6 CPU-hours per snapshot at this size (1.4 with `--dy-stride 4`): not a dev-cpu job of 55 minutes, use the normal CPU partition.
+
+```
+cd campaigns/square_robustness                                    # on a HoreKA2 login node (the ARM one for B200), HST_ACCOUNT, HST_PARTITION=gpu-b200
+./submit_2node.py --dry-run                                       # the checks, the estimate, the sbatch command
+./submit_2node.py --test                                          # 15 minutes on 2 nodes in test/ (normal partition: dev partitions have one node): ~2 GPU-h
+./submit_2node.py --ack nccl                                      # the real job: 48 h segments, chained by the job script until t_max
+squeue -u $USER;  ./status.py                                     # the run is in the manifest: state, t, s/step
+```
+
+`--test` has to show, in the log: `ranks = 8 (4 x-z pencils x 2 y slabs)` (the code took the 4 x 2 decomposition and not 8 pencils x 1 slab), NCCL as the transport, a step time of order 1-2 s on 8 B200, and the GPU memory
+(`logs/gpumem-<jobid>.log`, every 10 minutes) near 103 GB; the job script refuses a GPU without CUDA or a binary of the wrong architecture on any node before it launches.  `submit_2node.py` asks
+for `--ack nccl` for a real submission: a 4 x 2 decomposition over two nodes with NCCL was run only on the A100 nodes of the old HoreKA, never on HoreKA2.  Like `submit.py` it skips a run that is
+DONE, STOPPED, FAILED (`--again`) or in the queue (comment `hst:<id>`, also on the chained jobs), and writes `logs/submitted.tsv`.
+
+**Tested here**: `make_manifest.py --check` (the 37 other rows identical to the document), `check.py` (38 decks, also with a bad ny and a bad nx), `make_runs.py` (the 37 decks byte-identical),
+`horeka2_2node.slurm` with stub `mpirun`, `sbatch`, `srun`, `squeue`, `nvidia-smi` (fresh start, wall-clock stop and chained continuation, resume from `Dati.cart.out`, `MAXSEG`, a bad mesh refused
+before the launch, a failing run, another job active, STOP file, the GPU-memory log), `submit_2node.py` with the same stubs (dry run, `--test`, the gate, submission, queued / FAILED / `--again` / DONE,
+a leftover `Dati.cart.out`).  **Not tested**: anything on HoreKA2; multi-node NCCL on B200; the speed and the dt exponent; that the code accepts `npy = 2` with this grid in a real run (the check is
+the `ranks =` line of the log); the transient and the Re_lambda at Re_c = 30,000, which are extrapolated.
 
 ## What was tested here, what was not
 

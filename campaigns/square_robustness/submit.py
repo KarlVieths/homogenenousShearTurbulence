@@ -50,7 +50,7 @@ from make_manifest import EFF
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEED_DIR = os.path.join('..', 'square_seed_ensemble')
-REQUIRES = {'0': [], '0b': [], '1a': ['stage0'], '1b': ['stage0'], '1c': ['stage0'], '1e': ['stage0'],
+REQUIRES = {'0': [], '0b': [], '4': [], '1a': ['stage0'], '1b': ['stage0'], '1c': ['stage0'], '1e': ['stage0'],
             '1d': ['stage0', 'stage1'], '2': ['stage0', 'stage1'], '3a': ['stage0', 'stage1'], '3b': ['stage0', 'stage1']}
 GPU_MEM_GB = {'h100': 94, 'h200': 141, 'b200': 186}      # HoreKA2 hardware table: H100-94, H200, B200
 CHECKLIST = """Checklist (planning document, "Before launching"):
@@ -152,7 +152,7 @@ def hhmmss(hours):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--stages', default='', help='comma-separated stages (0,0b,1a,1b,1c,1d,1e,2,3a,3b); 0 is the seed ensemble, 0b the baseline box again (no gate)')
+    ap.add_argument('--stages', default='', help='comma-separated stages (0,0b,1a,1b,1c,1d,1e,2,3a,3b); 0 is the seed ensemble, 0b the baseline box again (no gate); stage 4 (two nodes) is submit_2node.py')
     ap.add_argument('--ids', nargs='*', default=[], help='run ids')
     ap.add_argument('--manifest', default='manifest.csv')
     ap.add_argument('--test', action='store_true', help='8-minute test in test/ (MARGIN 120 s, no chain; MAXSEG=2 in the environment: chain test)')
@@ -195,6 +195,8 @@ def main():
         per_stage[k] = int(g)
     for r in sel:
         r['G'] = per_stage.get(r['stage']) or a.gpus or int(r['gpus'])
+        if r['G'] > a.node_gpus:
+            sys.exit(f"{r['id']}: {r['G']} GPUs per run are more than a node has ({a.node_gpus}): a run on several nodes has its own job script and submit helper, ./submit_2node.py (README, 'Stage 4')")
         if a.node_gpus % r['G']:
             sys.exit(f"{r['id']}: {r['G']} GPUs per run do not divide the node's {a.node_gpus}")
         if r['G'] > 1 and ((int(r['nx']) + 1) % r['G'] or nzd(int(r['nz'])) % r['G']):

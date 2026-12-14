@@ -7,7 +7,9 @@
     intervals, kpeak, filter, ...): the deck of the stage-0 runs is the reference;
   * every deck starts with stage 0's first q2: amplitude^2 Lx Ly Lz equal to the seed deck's (make_runs.py scales the
     seed decks' amplitude with the box volume; the first q2 of the random field is proportional to it);
-  * rank counts of the multi-GPU runs divide nx+1 and the dealiased z size; GPU memory estimates per run.
+  * dt_field is the manifest's (100 except in stage 4: 25), the one value that may differ from the seed ensemble's deck;
+  * rank counts of the multi-GPU runs divide nx+1 and the dealiased z size (the pencils of one node), and on several nodes ny is divisible by the number of
+    nodes (one y slab per node, at least 8 rows); GPU memory estimates per run.
 Prints one line per problem and "OK" when there is none; exit status 1 with problems.
 """
 import argparse
@@ -61,7 +63,7 @@ def main():
     ref = None
     for d in sorted(os.listdir(os.path.join(HERE, '..', 'square_seed_ensemble', 'runs'))) if os.path.isdir(os.path.join(HERE, '..', 'square_seed_ensemble', 'runs')) else []:
         ref = open(os.path.join(HERE, '..', 'square_seed_ensemble', 'runs', d, 'hst.in')).read(); break
-    free = ['nx', 'alfa0', 'beta0', 'ly', 're', 'S', 's2_amplitude', 'seed', 'prod_edge']
+    free = ['nx', 'alfa0', 'beta0', 'ly', 're', 'S', 's2_amplitude', 'seed', 'prod_edge', 'dt_field']      # dt_field: checked against the manifest below
     for r in rows:
         p = os.path.join(HERE, 'runs', r['id'], 'hst.in')
         if not os.path.exists(p):
@@ -81,6 +83,9 @@ def main():
                 bad.append(f"{r['id']}: {name} = {g!r}, manifest {w}")
         if r.get('t_max') and (deckval(t, 't_max') or 0) < float(r['t_max']) - 1e-9:      # a longer window than the manifest's is allowed (make_runs.py --tmax)
             bad.append(f"{r['id']}: the deck's t_max = {deckval(t, 't_max'):g} is shorter than the manifest's {r['t_max']} (python3 make_runs.py)")
+        want_df = float(r.get('dt_field') or 100.0)
+        if deckval(t, 'dt_field') != want_df:
+            bad.append(f"{r['id']}: dt_field = {deckval(t, 'dt_field'):g}, manifest {want_df:g} (python3 make_runs.py)")
         if abs(math.hypot(deckval(t, 'S'), deckval(t, 's2_amplitude')) - 1) > 1e-12:
             bad.append(f"{r['id']}: |S_tot| is not 1")
         if re.search(r"restart_file\s*=\s*'(?!Dati\.cart\.out')", t):
@@ -102,8 +107,13 @@ def main():
             nzd = 3*int(r['nz'])
             while not fft_fit(nzd):
                 nzd += 1
-            if (int(r['nx']) + 1) % g or nzd % g:
-                bad.append(f"{r['id']}: {g} ranks do not divide nx+1 = {int(r['nx']) + 1} and nzd = {nzd}")
+            pencils, slabs = (g, 1) if g <= 4 else (4, g//4)       # 4 GPUs per node: the pencils of a node, one y slab per node
+            if g > 4 and g % 4:
+                bad.append(f"{r['id']}: {g} GPUs are not a whole number of 4-GPU nodes")
+            if (int(r['nx']) + 1) % pencils or nzd % pencils:
+                bad.append(f"{r['id']}: {pencils} x-z pencils do not divide nx+1 = {int(r['nx']) + 1} and nzd = {nzd}")
+            if slabs > 1 and (int(r['ny']) % slabs or int(r['ny'])//slabs < 8):
+                bad.append(f"{r['id']}: {slabs} nodes (y slabs) do not divide ny = {r['ny']}: the code would take one slab and do the alltoalls across the nodes")
         if os.path.exists(os.path.join(HERE, 'runs', r['id'], 'Dati.cart.out')) and not any(
                 f.startswith('run-') for f in os.listdir(os.path.join(HERE, 'runs', r['id']))):
             bad.append(f"{r['id']}: a Dati.cart.out without a run log (a leftover is read instead of the random field)")

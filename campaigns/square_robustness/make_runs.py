@@ -9,7 +9,7 @@
 
 L, re, S and s2_amplitude, the mesh and the seed are those of manifest.csv (make_manifest.py writes it);
 the other values are the seed ensemble's: prod_kc = 2 pi/sqrt 3, cflmax 0.7, t_max 1400, dt_stat 0.1, dt_field 100,
-dt_save 100, kpeak 8 (see template.in).  dt_stat follows from the time scales of the flow
+dt_save 100, kpeak 8 (see template.in); dt_field is 100 except in stage 4 (the manifest's dt_field column: 25).  dt_stat follows from the time scales of the flow
 (integral time 7, bursting 15-20 time units) and the analysis: README, "Sampling intervals".
 
 The amplitude gives every box the first q2 of the seed ensemble.  The first q2 = <u_i u_i> (per unit volume) of the
@@ -62,7 +62,7 @@ def main():
     ap.add_argument('--ids', nargs='*', default=[], help='only these run ids')
     ap.add_argument('--tmax', type=float, default=None, help='t_max of every deck (default: the t_max column of the manifest, %g unless a run has a longer window)' % T_MAX)
     ap.add_argument('--dt-stat', type=float, default=DT_STAT, help='interval of the statistics (Runtimedata, spectra samples)')
-    ap.add_argument('--dt-field', type=float, default=DT_FIELD, help='interval of the velocity snapshots and of the column-spectra windows')
+    ap.add_argument('--dt-field', type=float, default=None, help='interval of the velocity snapshots and of the column-spectra windows of every deck (default: the manifest\'s dt_field column, %g where it has none)' % DT_FIELD)
     ap.add_argument('--force', action='store_true', help='overwrite decks of runs that have output')
     a = ap.parse_args()
     template = open(os.path.join(here, 'template.in')).read()
@@ -88,7 +88,7 @@ def main():
             '@ALFA0@': repr(2 * math.pi / float(r['Lx'])), '@BETA0@': repr(2 * math.pi / float(r['Lz'])),
             '@RE@': r['re'], '@S@': r['S'], '@S2@': r['s2_amplitude'],
             '@SEED@': r['seed'], '@AMPLITUDE@': '%.6g' % amp, '@KPEAK@': repr(KPEAK),
-            '@KC@': repr(KC), '@CFL@': repr(CFL), '@TMAX@': repr(a.tmax if a.tmax is not None else float(r.get('t_max') or T_MAX)), '@DTSTAT@': '%-20s' % repr(a.dt_stat), '@DTFIELD@': '%-19s' % repr(a.dt_field),
+            '@KC@': repr(KC), '@CFL@': repr(CFL), '@TMAX@': repr(a.tmax if a.tmax is not None else float(r.get('t_max') or T_MAX)), '@DTSTAT@': '%-20s' % repr(a.dt_stat), '@DTFIELD@': '%-19s' % repr(a.dt_field if a.dt_field is not None else float(r.get('dt_field') or DT_FIELD)),
         }.items():
             text = text.replace(key, val)
         assert '@' not in text, 'unreplaced placeholder'
