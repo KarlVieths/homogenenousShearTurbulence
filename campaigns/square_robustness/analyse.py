@@ -33,6 +33,10 @@ Comparisons (each printed and written as a csv):
   decorrelation.csv  all: R(dx, 0) and R(0, dz) of the column spectra at half the box (and the largest |R| from a quarter box to half)
   edge.csv         stage 2: the quantities against e at A_h = 6.06 and 4.5 (e = 0.3 from the baseline / stage 1a) and the interaction
   reynolds.csv     stages 3a, 3b: Re_lambda, S*, L_eps/lc, q2/(S lc)^2 against Re_c, and whether the flow stays turbulent
+  limits.csv       stages 5a-5d (the lower limits of the box): per box and angle, the seeds pooled, the difference to the baseline box at the same angle (5d: to 3b-B,
+                   the 6.06 box at Re_c = 6000) in units of the expected scatter of that box, sigma_seed x sqrt(V0 T0/(V T n)) (V volume, T window, n seeds; V0, T0 of the
+                   baseline), together with the baseline's own sigma_seed/sqrt(n); the box's tau of q2, R at half the box and whether the runs stayed turbulent;
+                   limits_orientation.csv: x(30 deg) - x(0 deg) of the same box in units of the same scatter (the most sensitive sign of confinement so far)
 """
 import argparse
 import csv
@@ -290,6 +294,7 @@ def main():
     print('(resonance.csv)\n')
 
     # --- 4. decorrelation from the column spectra
+    decor = {}
     print(f'BOX DECORRELATION  (R(dx,0) and R(0,dz) of the column spectra at half the box; * = |R| > {a.decor_tol:g}; max over a quarter..half box)')
     with open(os.path.join(out, 'decorrelation.csv'), 'w') as f:
         f.write('id,Lx,Lz,R_half_x,R_half_z,maxabs_x,maxabs_z,files,flag\n')
@@ -301,11 +306,98 @@ def main():
             r = e.run
             gx = np.linspace(r.lx/4, r.lx/2, 25); gz = np.linspace(r.lz/4, r.lz/2, 25)
             cx = np.array([correlation(kx, kz, E, x, 0.0) for x in gx]); cz = np.array([correlation(kx, kz, E, 0.0, z) for z in gz])
+            decor[e.name] = (cx[-1], cz[-1], abs(cx).max(), abs(cz).max())
             flag = 'FLAG' if max(abs(cx[-1]), abs(cz[-1])) > a.decor_tol else ''
             f.write(f'{e.name},{r.lx:.4f},{r.lz:.4f},{cx[-1]:.4f},{cz[-1]:.4f},{abs(cx).max():.4f},{abs(cz).max():.4f},{nf},{flag}\n')
             print(f'{e.name:20s} R(Lx/2) {cx[-1]:+.3f}{"*" if abs(cx[-1]) > a.decor_tol else " "}  R(Lz/2) {cz[-1]:+.3f}{"*" if abs(cz[-1]) > a.decor_tol else " "}'
                   f'   max|R| {abs(cx).max():.3f} {abs(cz).max():.3f}   ({nf} spectra files)')
     print('(decorrelation.csv)\n')
+
+    # --- 4b. lower limits (stages 5a-5d): seeds pooled per box and angle
+    lim = [e for e in entries if e.stage in ('5a', '5b', '5c', '5d')]
+    if lim:
+        V0 = 10.5*2*math.sqrt(3)*10.5
+        T0 = float(np.mean([b.run.t[-1] - a.transient for b in base_all])) if base_all else float('nan')
+        groups = {}
+        for e in lim:
+            groups.setdefault((re.sub(r'-s\d+-t\d+$', '', e.name), round(e.run.theta, 1)), []).append(e)
+        q2base = float(np.mean([b.run.q2_level(100.0)[0] for b in base_all])) if base_all else float('nan')
+
+        def pooled(es):
+            """(mean per quantity, intrinsic sigma of that mean from sigma_seed scaled with the volume and the window, quoted SE of the mean)."""
+            n = len(es)
+            V = float(np.mean([x.run.lx*x.run.ly*x.run.lz for x in es])); T = float(np.mean([x.run.t[-1] - a.transient for x in es]))
+            mean = {q: float(np.mean([x.res[q] for x in es])) for q in QUANT}
+            se = {q: math.sqrt(sum(x.err[q]**2 for x in es))/n for q in QUANT}
+            sg = {q: sig[q]*math.sqrt(V0*T0/(V*T*n)) for q in sig} if sig and T > 0 else {}
+            return n, T, mean, sg, se
+
+        def ref_of(key, th):
+            """the reference at this angle: the baseline box (5a-5c) or 3b-B (5d): (mean, sigma of the reference mean, se, label)."""
+            if key.startswith('5d'):
+                rs = [e for e in entries if re.match(r'3b-B-Rc6000-t%02d$' % round(th), e.name)]
+                if not rs:
+                    return None
+                return (*pooled(rs)[2:], '3b-B')
+            b = base_at(th)
+            if b is None:
+                return None
+            return b['res'], ({q: sig[q]/math.sqrt(b['n']) for q in sig} if sig else {}), b['err'], 'baseline'
+
+        def sigma_of(q, sg, se):
+            return sg[q] if q in sg and sg[q] > 0 else se[q]*infl(q)
+
+        print(f'LOWER LIMITS  (stage 5; pooled seeds; difference to the reference at the same angle in units of the expected scatter, * = beyond 2.8; sigma_seed '
+              f'{"scaled to the box" if sig else "missing: quoted errors"}; surv = runs with q2 > 0.1 x baseline in the last 100 time units)')
+        print(f'{"box":22s} {"theta":>5s} {"n":>2s} {"T":>5s}  ' + ' '.join(f'{LABEL[q][:10]:>10s}' for q in BOXQ) + '   tau   R(Lx/2) R(Lz/2) max|R|   surv')
+        rows_l = {}
+        with open(os.path.join(out, 'limits.csv'), 'w') as f:
+            f.write('box,theta,n,t_window,quantity,value,reference,ref_value,delta,sigma,ratio,verdict\n')
+            for (key, th), es in sorted(groups.items(), key=lambda kv: (man[kv[1][0].name]['stage'], -float(man[kv[1][0].name]['A_xc'])*float(man[kv[1][0].name]['A_zc']) , float(man[kv[1][0].name]['A_yc']), kv[0][1])):
+                n, T, mean, sg, se = pooled(es)
+                rows_l[(key, th)] = (n, T, mean, sg, se)
+                ref = ref_of(key, th)
+                cells = []
+                for q in BOXQ:
+                    if ref is None:
+                        cells.append(f'{"-":>10s}'); continue
+                    rmean, rsg, rse, lab = ref
+                    sgq = math.hypot(sigma_of(q, sg, se), sigma_of(q, rsg, rse)) if (q in sg and q in rsg) or (se[q] == se[q] and rse[q] == rse[q]) else float('nan')
+                    d = mean[q] - rmean[q]
+                    ratio = d/sgq if sgq > 0 else float('nan')
+                    verdict = '?' if ratio != ratio else ('ok' if abs(ratio) <= 2.8 else 'DIFF')
+                    cells.append(f'{ratio:9.2f}{"*" if verdict == "DIFF" else " "}')
+                    f.write(f'{key},{th},{n},{T:.0f},{q},{mean[q]:.6g},{lab},{rmean[q]:.6g},{d:.4g},{sgq:.3g},{ratio:.3g},{verdict}\n')
+                tau = float(np.mean([x.tau for x in es]))
+                dc = [decor[x.name] for x in es if x.name in decor]
+                rh = ' '.join(f'{np.mean([d_[i] for d_ in dc]):+7.3f}' for i in (0, 1)) + f' {np.max([max(d_[2], d_[3]) for d_ in dc]):6.3f}' if dc else '       -       -      -'
+                surv = sum(1 for x in es if q2base == q2base and x.run.q2_level(100.0)[0] > 0.1*q2base)
+                print(f'{key:22s} {th:5.1f} {n:2d} {T:5.0f}  ' + ' '.join(cells) + f'  {tau:5.1f}  {rh}   {surv}/{n}')
+        print('(limits.csv)\n')
+        # the orientation split of each box: x(30) - x(0) against the scatter of the two pooled means
+        keys = sorted({k for k, _ in rows_l})
+        header = False
+        with open(os.path.join(out, 'limits_orientation.csv'), 'w') as f:
+            f.write('box,quantity,x30_minus_x0,sigma,ratio,verdict\n')
+            for key in keys:
+                if (key, 0.0) not in rows_l or (key, 30.0) not in rows_l:
+                    continue
+                if not header:
+                    print('LOWER LIMITS, ORIENTATION  (x(30 deg) - x(0 deg) of the same box in units of the expected scatter of the two means; * = beyond 2.8)')
+                    print(f'{"box":22s} ' + ' '.join(f'{LABEL[q][:10]:>10s}' for q in BOXQ))
+                    header = True
+                (n0, T0_, m0, g0, s0), (n3, T3, m3, g3, s3) = rows_l[(key, 0.0)], rows_l[(key, 30.0)]
+                cells = []
+                for q in BOXQ:
+                    sgq = math.hypot(sigma_of(q, g0, s0), sigma_of(q, g3, s3))
+                    d = m3[q] - m0[q]
+                    ratio = d/sgq if sgq > 0 else float('nan')
+                    verdict = '?' if ratio != ratio else ('ok' if abs(ratio) <= 2.8 else 'DIFF')
+                    cells.append(f'{ratio:9.2f}{"*" if verdict == "DIFF" else " "}')
+                    f.write(f'{key},{q},{d:.4g},{sgq:.3g},{ratio:.3g},{verdict}\n')
+                print(f'{key:22s} ' + ' '.join(cells))
+        if header:
+            print('(limits_orientation.csv)\n')
 
     # --- 5. edge
     by_id = {e.name: e for e in entries}

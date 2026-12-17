@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write manifest.csv: one row per run of stages 1a-3b of the robustness campaign, of stage 0b (the baseline again) and of stage 4 (Re_lambda ~ 100).
+"""Write manifest.csv: one row per run of stages 1a-3b of the robustness campaign, of stage 0b (the baseline again), of stage 4 (Re_lambda ~ 100) and of stage 5 (the lower limits of the box).
 
     python3 make_manifest.py                       # manifest.csv for the planned box (stage 0 is campaigns/square_seed_ensemble)
     python3 make_manifest.py --adopt 4.5 2 4.5     # stages 1d, 2-B, 3a, 3b-B regenerated for another adopted box
@@ -21,6 +21,15 @@ theta = 0, on two nodes (8 GPUs, one y slab per node), to overlap with the data 
 pencils of a node and ny divisible by the number of nodes (src/hst_mpi.f90), so it is 703 x 926 x 1052 (+0.4 % points).  t_max = 650 (a transient of 100 and an averaging
 window of 550: the same statistical accuracy as the 6.06 box at T = 300, as the error scales with 1/sqrt(volume x time)), snapshots every 25 (the integral time of q2 is 7-10,
 its autocorrelation is zero from 25 on), hence the `dt_field` column (100 in every other row).
+
+Stage 5 (added 2026-12-17) probes the lower limits of the box, where finite-box effects should start (the boxes of stages 1a-1c, down to A_h = 3 and A_yc = 1.5, show
+no clear sign of confinement).  44 single-GPU runs at e = 0.3, seeds 1301-1344, snapshots every 25 (the `dt_field` column): 5a, the horizontal limit, A_h = 2.5, 2, 1.5 and 1.25 at
+A_yc = 2, theta = 0 and 30, two seeds each (t_max 2800: the scatter of a window mean grows as 1/sqrt(volume x time)), plus A_h = 1 as the end point (one seed); 5b, the vertical limit,
+A_yc = 1, 0.75 and 0.5 in the baseline horizontal box, theta = 0 and 30, two seeds; 5c, which direction confines: A_z = 1.5 and 1 with A_x = 6.06, and A_x = 1.5 and 1 with
+A_z = 6.06, theta = 0 and 30, one seed; 5d, Re_c = 6000 at A_h = 3, 2 and 1.5 (does the limit move with Re_c?), theta = 0 and 30, one seed.  The ids are
+`5<block>-<box>-s<n>-t<theta>` (`s<n>`: the seed of that box and angle, so the family of the orientation table, the id without `-t<theta>`, pairs 0 and 30 degrees).
+Below A_h = 1.4 no column of the production filter is fully unforced (G = 0): the horizontal boxes below that are the end point of the filtered flow, not a convergence test.
+The cost model has a floor (STEP_FLOOR): a grid of a few million points is not cheaper per step than a few; no row of the other stages is affected.
 
 Every deck follows from Re_c, the three aspect ratios (box side / lambda_c), e and theta.  The filter is
 fixed at lambda_c = 2 pi/k_c = sqrt 3, so Re_c is set through nu, i.e. `re`:
@@ -57,6 +66,9 @@ SNAP_GB = 0.7                           # one velocity snapshot at the baseline 
 SNAP_COUNT = 14                         # dt_field = 100 over t_max = 1400
 DT_FIELD = 100.0                        # snapshot interval of every row but stage 4 (the `dt_field` column)
 NODE_GPUS = 4                           # GPUs per node of the HoreKA2 GPU partitions
+STEP_FLOOR = 0.012                      # s per step: the cost model does not go below it (a grid of 2 M points costs about as much per step as one of 4 M on a GPU); only the tiny boxes of stage 5 are below it
+STAGE5_DT_FIELD = 25.0                  # snapshot interval of stage 5: the correlations at half the box of a small box need many snapshots (the integral time of q2 is 7-10, autocorrelation 0 from 25)
+STAGE5_SEED0 = 1301                     # seeds 1301-1344, clear of stage 0 (101-104), stages 1-3 (201-230, 301...), 0b (1001-1004), 3a (1101-1103) and 4 (1201)
 
 NOT_IN_DOCUMENT = ('3a-H45-Rc2000-t00', '3a-B-Rc2000-t00-r2', '3a-B-Rc1750-t00', '4-H45-Rc30000-t00')   # runs added to the planning document's stages after the campaign ran (--check leaves them out, like stage 0b)
 
@@ -90,7 +102,7 @@ def row(rid, stage, theta, A, re_c, e, seed, gpus=1, r_override=None, t_max=T_MA
     S, S2 = (1.0, 0.0) if theta == 0 else (math.cos(th), math.sin(th))
     pts = 4.0*n[0]*n[1]*n[2]
     steps = t_max/(DT0/r)
-    wall = steps*pts*NS_POINT/gpus/EFF[gpus]/3600.0
+    wall = steps*max(pts*NS_POINT/gpus/EFF[gpus], STEP_FLOOR)/3600.0
     snap = SNAP_GB*n[0]*n[1]*n[2]/(168.0*165*252)
     return dict(id=rid, stage=stage, theta_deg=theta, A_xc=A[0], A_yc=A[1], A_zc=A[2], Re_c=re_c, e=e,
                 Lx=L[0], Ly=L[1], Lz=L[2], nx=n[0], ny=n[1], nz=n[2], re=re_c/(LAMBDA_C**2), S=S, s2_amplitude=S2,
@@ -155,6 +167,26 @@ def stages(adopt, replicates):
     # stage 4 (2026-12-14): one run at Re_lambda ~ 100 for the overlap with Sekimoto et al. and channel flows: Re_c = 30 000, the A_h = 4.5 box, e = 0.3, theta = 0, on
     # 8 GPUs (two nodes).  The mesh is the rule's (701, 925, 1052) moved to 703 x 926 x 1052 so that two nodes work (check_ranks); t_max = 650 and snapshots every 25.
     rows.append(row('4-H45-Rc30000-t00', '4', 0, H45, 30000, 0.3, 1201, 8, None, 650.0, n_override=(703, 926, 1052), dt_field=25.0))
+    # stage 5 (2026-12-17): the lower limits of the box (see the docstring).  After everything else, seeds 1301-1344 in this order.
+    s5 = []                                       # (id, stage, theta, A, Re_c, t_max)
+    for tag, a in (('H25', 2.5), ('H2', 2.0), ('H15', 1.5), ('H125', 1.25)):
+        for sn in (1, 2):
+            for th in (0, 30):
+                s5.append((f'5a-{tag}-s{sn}-t{th:02d}', '5a', th, (a, 2.0, a), 3000, 2*T_MAX))
+    for th in (0, 30):
+        s5.append((f'5a-H1-s1-t{th:02d}', '5a', th, (1.0, 2.0, 1.0), 3000, 2*T_MAX))
+    for tag, ay in (('Y1', 1.0), ('Y075', 0.75), ('Y05', 0.5)):
+        for sn in (1, 2):
+            for th in (0, 30):
+                s5.append((f'5b-{tag}-s{sn}-t{th:02d}', '5b', th, (BASE_H, ay, BASE_H), 3000, T_MAX))
+    for tag, box in (('Z15', (BASE_H, 2.0, 1.5)), ('Z1', (BASE_H, 2.0, 1.0)), ('X15', (1.5, 2.0, BASE_H)), ('X1', (1.0, 2.0, BASE_H))):
+        for th in (0, 30):
+            s5.append((f'5c-{tag}-s1-t{th:02d}', '5c', th, box, 3000, T_MAX))
+    for tag, a in (('H3', 3.0), ('H2', 2.0), ('H15', 1.5)):
+        for th in (0, 30):
+            s5.append((f'5d-{tag}-Rc6000-s1-t{th:02d}', '5d', th, (a, 2.0, a), 6000, T_MAX))
+    for k, (rid, st, th, A, rc, tmax) in enumerate(s5):
+        rows.append(row(rid, st, th, A, rc, 0.3, STAGE5_SEED0 + k, 1, None, tmax, dt_field=STAGE5_DT_FIELD))
     # second seeds for the stages the error-bar factor R concerns (1-2): -r2 with seed + 100, -r3 with + 200, ...
     extra = []
     for rep in range(2, replicates + 1):
@@ -185,7 +217,7 @@ def write(rows, path):
 def check(rows, other):
     """Compare id, mesh, seed and gpus exactly and the lengths, re, S, s2 within 1e-9 with another manifest."""
     ref = {r['id']: r for r in csv.DictReader(open(other))}
-    mine = {r['id']: r for r in rows if r['stage'] != '0b' and r['id'] not in NOT_IN_DOCUMENT}      # not in the planning document
+    mine = {r['id']: r for r in rows if r['stage'] != '0b' and not r['stage'].startswith('5') and r['id'] not in NOT_IN_DOCUMENT}      # not in the planning document
     bad = 0
     for rid in sorted(set(ref) | set(mine)):
         if rid not in ref or rid not in mine:
@@ -219,10 +251,14 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     out = a.out if os.path.isabs(a.out) else os.path.join(here, a.out)
     write(rows, out)
-    main_rows = [r for r in rows if r['stage'] != '4']          # stage 4 is on its own (two nodes, not in run_campaign.sh)
+    main_rows = [r for r in rows if r['stage'] != '4' and not r['stage'].startswith('5')]     # stage 4 is on its own (two nodes, not in run_campaign.sh); stage 5 is summed up below
     gpuh = sum(r['est_wall_h']*r['gpus'] for r in main_rows)
     print(f'{len(main_rows)} runs, about {gpuh:.0f} A100 GPU-hours, {sum(r["est_disk_gb"] for r in main_rows)/1000:.2f} TB of output '
           f'(snapshots + restart files); {os.path.relpath(out, here)} written')
+    s5rows = [r for r in rows if r['stage'].startswith('5')]
+    if s5rows:
+        print(f'+ stage 5: {len(s5rows)} runs on one GPU each, about {sum(r["est_wall_h"] for r in s5rows):.0f} A100 GPU-hours in the A100 model '
+              f'(measured B200 speeds are 2-3 times that: about 70 B200 GPU-hours), {sum(r["est_disk_gb"] for r in s5rows)/1000:.2f} TB of snapshots + restart files')
     for r in rows:
         if r['stage'] == '4':
             print(f'+ stage 4 {r["id"]}: {r["gpus"]} GPUs, {r["est_wall_h"]*r["gpus"]:.0f} A100 GPU-hours in the A100 model (the B200 model of PERFORMANCE_B200.md: see README, "Stage 4"), '

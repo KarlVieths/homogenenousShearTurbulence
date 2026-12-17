@@ -9,7 +9,8 @@
 Needs HST_ACCOUNT and HST_PARTITION (or --account, --partition) for anything but --dry-run; HST_ROOT (default: the repository this
 folder sits in, else ~/hst) and HST_TEST_PARTITION (a development partition for --test).  ../../run_campaign.sh calls this script.
 Stage 0 is the seed ensemble of ../square_seed_ensemble (four runs of the baseline box, ids s0-<run>); it needs no gate, and neither has
-stage 0b, the baseline box again at 0, 7.5, 15 and 45 degrees (ids 0b-B-t..., one seed each, in runs/ like the other stages).
+stage 0b, the baseline box again at 0, 7.5, 15 and 45 degrees (ids 0b-B-t..., one seed each, in runs/ like the other stages), and neither have the
+stage-5 runs (5a-5d, the lower limits of the box: single-GPU runs that depend on no other stage).
 Single-GPU runs go four to a node-job (the job
 script runs one per GPU; the runs of a job are chosen of similar length, as a job ends when its longest run does);
 a run of G GPUs gets a job of its own (RUN_GPUS = G).  Every job asks for the whole node, unless --exact-gpus.
@@ -50,7 +51,7 @@ from make_manifest import EFF
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEED_DIR = os.path.join('..', 'square_seed_ensemble')
-REQUIRES = {'0': [], '0b': [], '4': [], '1a': ['stage0'], '1b': ['stage0'], '1c': ['stage0'], '1e': ['stage0'],
+REQUIRES = {'0': [], '0b': [], '4': [], '5a': [], '5b': [], '5c': [], '5d': [], '1a': ['stage0'], '1b': ['stage0'], '1c': ['stage0'], '1e': ['stage0'],
             '1d': ['stage0', 'stage1'], '2': ['stage0', 'stage1'], '3a': ['stage0', 'stage1'], '3b': ['stage0', 'stage1']}
 GPU_MEM_GB = {'h100': 94, 'h200': 141, 'b200': 186}      # HoreKA2 hardware table: H100-94, H200, B200
 CHECKLIST = """Checklist (planning document, "Before launching"):
@@ -152,7 +153,7 @@ def hhmmss(hours):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--stages', default='', help='comma-separated stages (0,0b,1a,1b,1c,1d,1e,2,3a,3b); 0 is the seed ensemble, 0b the baseline box again (no gate); stage 4 (two nodes) is submit_2node.py')
+    ap.add_argument('--stages', default='', help='comma-separated stages (0,0b,1a,1b,1c,1d,1e,2,3a,3b,5a,5b,5c,5d); 0 is the seed ensemble, 0b the baseline box again and 5a-5d the lower limits of the box (no gate); stage 4 (two nodes) is submit_2node.py')
     ap.add_argument('--ids', nargs='*', default=[], help='run ids')
     ap.add_argument('--manifest', default='manifest.csv')
     ap.add_argument('--test', action='store_true', help='8-minute test in test/ (MARGIN 120 s, no chain; MAXSEG=2 in the environment: chain test)')

@@ -31,6 +31,8 @@ question names them: the stage-0 analysis and the stage-1 review are skipped whe
 Not tested on HoreKA2 yet: the scripts were run here against a stand-in for Slurm (below, "What was tested here").
 "How to run it: three steps" is the same procedure by hand.
 
+**Stage 5 (the lower limits of the box, 44 runs, added 2026-12-17)** is queued with one command, `./run_limits.sh` (`export CAMPAIGN_DIR=...` first); see "Stage 5" below.
+
 **Stage 0 is not here**: it is the seed ensemble, `campaigns/square_seed_ensemble/` (its four runs are the document's
 `square_th30_s101` to `s104`; checked: mesh 168 x 165 x 252, L = 10.5 x 2 sqrt 3 x 10.5, re = 1000, S = cos 30 deg, s2 = sin 30 deg, e = 0.3,
 seeds 101-104 as in the document's manifest).  It runs first and independently.  Its result (`seed_ensemble.csv`: sigma_seed and R) is the
@@ -48,6 +50,10 @@ input of the analysis here.  The baseline runs at 0, 15, 30 and 45 deg were plan
 | 2 | edge | e = 0.15, 0.5 at A_h = 6.06 and 4.5 | 8 | 72 | 1a-c |
 | 3a | laminar threshold | Re_c = 1000, 1500, 2000, theta = 0 (+ three runs to t = 2800, added 2026-12-07: Re_c = 2000 at A_h = 4.5, a second seed of Re_c = 2000, Re_c = 1750) | 3 (+3) | <= 35 | 1a-c |
 | 3b | Re_c dependence | Re_c = 6000 at A_h = 6.06 (4 GPUs) and 4.5 | 4 | 346 | 1a-c, NCCL check |
+| 5a | lower limit in A_h | A_h = 2.5, 2, 1.5, 1.25 (2 seeds) and 1 (1 seed), theta 0, 30, t_max 2800 | 18 | 46 (model, not in the document) | none |
+| 5b | lower limit in A_yc | A_yc = 1, 0.75, 0.5 at A_h = 6.06 (2 seeds), theta 0, 30 | 12 | 51 | none |
+| 5c | one side short | 6.06 x 2 x 1.5 and 1, 1.5 and 1 x 2 x 6.06; theta 0, 30 | 8 | 19 | none |
+| 5d | the same at Re_c = 6000 | A_h = 3, 2, 1.5, theta 0, 30 | 6 | 76 | none |
 
 ## Files
 
@@ -64,6 +70,7 @@ input of the analysis here.  The baseline runs at 0, 15, 30 and 45 deg were plan
 | `../../build.sh`, `../../run_campaign.sh`, `../../campaign.conf` | the two commands above and their settings (`../../campaign-lib.sh` is shared code) |
 | `analyse.py`, `hstlib.py` | the per-run statistics and the comparisons of the document (below) |
 | `twopoint_campaign.sbatch` | the two-point correlations (`post/python twopoint`) of every run in one dev-cpu job, restartable (below) |
+| `../../run_limits.sh` | stage 5 with one command: `run_campaign.sh --stages 5a,5b,5c,5d` with this stage's settings (gpu-b200, one job per run, SPEED 1.5) and the guard against a missing `CAMPAIGN_DIR` ("Stage 5") |
 | `horeka2_2node.slurm`, `submit_2node.py` | stage 4, the one run on two nodes (Re_c = 30,000): its job script (resume, chaining, STOP file, GPU-memory log) and its submit helper; `submit.py` and `run_campaign.sh` leave it alone ("Stage 4", below) |
 
 ## How to run it: three steps
@@ -474,6 +481,7 @@ Comparisons, each printed and written as a csv:
 | box decorrelation (`decorrelation.csv`) | all | R(dx), R(dz) from the column spectra `statistics/spectra/exz*.dat` at half the box | close to zero (flag above 0.1) |
 | edge (`edge.csv`) | 2 | quantities against e at A_h = 6.06 and 4.5, and the interaction with its error | a trend |
 | Reynolds number (`reynolds.csv`) | 3a, 3b | Re_lambda, S*, L_eps/lc, q2 against Re_c; whether the flow stays turbulent | a trend |
+| lower limits (`limits.csv`, `limits_orientation.csv`) | 5a-5d | per box and angle, the seeds pooled: the difference to the baseline (5d: to 3b-B) at the same angle, x(30 deg) - x(0 deg), R at half the box, whether the run stays turbulent | within 2.8 sigma_seed (scaled to the box volume and the window) |
 
 sigma_seed is the `sd` column of `../square_seed_ensemble/seed_ensemble.csv` (rescaled to the normalised quantities and at least half its quoted error);
 `--inflate` multiplies the quoted errors by R where no sigma_seed applies.  The baseline is the runs given with `--baseline` plus the stage-0 runs (30 deg), found by their parameters.
@@ -564,6 +572,74 @@ DONE, STOPPED, FAILED (`--again`) or in the queue (comment `hst:<id>`, also on t
 before the launch, a failing run, another job active, STOP file, the GPU-memory log), `submit_2node.py` with the same stubs (dry run, `--test`, the gate, submission, queued / FAILED / `--again` / DONE,
 a leftover `Dati.cart.out`).  **Not tested**: anything on HoreKA2; multi-node NCCL on B200; the speed and the dt exponent; that the code accepts `npy = 2` with this grid in a real run (the check is
 the `ranks =` line of the log); the transient and the Re_lambda at Re_c = 30,000, which are extrapolated.
+
+## Stage 5: the lower limits of the box (added 2026-12-17)
+
+**Why.**  No box of stages 1a-1c is far from the baseline in the quantities of `box.csv`, so the campaign has not yet found where the finite box begins to matter.  The smallest box so far, A_h = 3, is the
+only one that already shows something, and it is not clean: with sigma_seed from the four seeds of stage 0 (scaled to the volume and the window, `--transient 200`) `1a-H3-t00` is beyond 2.8 sigma in q2, eps and
+L_eps (3.5-3.7), E_low (4.1), b_par (+6.2) and b_perp (-5.6), `1a-H3-t30` only in q2 (-2.4) and b_vv (-2.9), and the orientation split of the family is beyond 2.8 in nine quantities (3.4-8.3, with opposite signs at 0 and 30
+degrees); the half-box decorrelation R(Lx/2) is +0.03 against <= 0.01 at 6.06.  With N = 4 seeds sigma_seed itself is uncertain by about 40 % and there are many comparisons (1c-R has S* at -3.8 sigma in a large box),
+so this is a hint, not a result: stage 5 goes down in steps from A_h = 3 and tests both angles in every box.
+
+**Where to expect it.**  The filter leaves the columns k_h < 0.7 k_c (e = 0.3) unforced and acts fully above 1.3 k_c; the columns of a box with G < 1 (G = 0):
+
+| A_h | 6.06 | 3 | 2.5 | 2 | 1.5 | 1.25 | 1 |
+|---|---|---|---|---|---|---|---|
+| columns with G < 1 (G = 0) | 192 (56) | 44 (12) | - | 20 (4) | 8 (4) | 8 (0) | 4 (0) |
+
+Below A_h about 1.4 no column is left entirely unforced, so the horizontal boxes of 1.25 and 1 are an end point and not a convergence test.  The two-point correlations of the existing runs (`twopoint`, `1a-H9`, `0b-B`,
+code units, lambda_c = 1.73): rho_uu(dx) = 0.46 at 0.5, 0.17 at 1, 0.07 at 1.5, 0.04-0.05 at 2, 0.02 at 3 and 0.006-0.008 at 5.2 (a long tail); the spanwise correlations are gone within 0.3 with a weak lobe (+0.07)
+at 1.5 (the streak spacing, 0.6-0.9 lambda_c); rho_vv(dy) = 0.17 at 0.5 and 0.03 at 1.  A box side that is a few lambda_c is a few correlation lengths in x, hence the first effect in x, then in z, and in y only below
+A_yc of order 1.
+
+| block | runs | varies | seeds | angles | t_max | meshes (nx x ny x nz) |
+|---|---|---|---|---|---|---|
+| 5a | 18 | A_h = 2.5, 2, 1.5, 1.25 (A_yc = 2), and A_h = 1 | 2 (1 for A_h = 1) | 0, 30 | 2800 | 69 x 165 x 104, 55 x 165 x 83, 42 x 165 x 62, 35 x 165 x 52, 28 x 165 x 42 |
+| 5b | 12 | A_yc = 1, 0.75, 0.5 at A_h = 6.06 | 2 | 0, 30 | 1400 | 168 x 82 x 252, 168 x 62 x 252, 168 x 41 x 252 |
+| 5c | 8 | one side short: A_zc = 1.5, 1 (`Z15`, `Z1`); A_xc = 1.5, 1 (`X15`, `X1`), the others as the baseline | 1 | 0, 30 | 1400 | 168 x 165 x 62, 168 x 165 x 42, 42 x 165 x 252, 28 x 165 x 252 |
+| 5d | 6 | Re_c = 6000, A_h = 3, 2, 1.5 (A_yc = 2) | 1 | 0, 30 | 1400 | 140 x 277 x 210, 93 x 277 x 140, 70 x 277 x 105 |
+
+Ids are `5<block>-<box>-s<n>-t<theta>` (`5a-H2-s1-t00`, `5b-Y05-s2-t30`, `5c-Z1-s1-t00`, `5d-H3-Rc6000-s1-t00`), seeds 1301-1344, e = 0.3, one GPU each, `dt_field` 25 (the other stages: 100).  The amplitude of the initial
+condition is scaled as in every other box so that the first q2 is 0.116 (the decks give 0.108-0.118; the lowest, 0.108, is A_h = 1 at 30 degrees, a box with very few modes).  5a runs to t = 2800 because the windows of the small
+boxes are noisy: the scatter of a window mean falls as 1/sqrt(volume x time), so the pooled mean of the two seeds (windows of 2600 after the transient, against 1200 of the baseline) has 1.2 (A_h = 2.5), 1.5 (2), 1.9 (1.5)
+and 2.3 (1.25) times the scatter of one baseline run, and the single A_h = 1 run 4.1 times: an effect of three times the baseline's scatter is still seen at A_h = 1.5, one of ten times at A_h = 1.  Reference of 5a-5c: the baseline box at the same angle
+(stage 0, 0b); of 5d: `3b-B-Rc6000` (the 5d analysis needs the 3b runs among the analysed ones, so do not restrict `--stages` to 5 there).
+
+**Cost.**  The A100 model of `manifest.csv` gives 192 GPU-hours for the 44 runs (5a 46, 5b 51, 5c 19, 5d 76); with the B200 at 2.7 times that model (the measured 2.4-3.5 for mid-sized grids) about **70 GPU-hours**, and
+about 130 if the small grids are only 1.5 times faster (latency-bound; the limits of the jobs assume that: SPEED 1.5).  The cost model has a floor of 0.012 s per step (`STEP_FLOOR`), which only the smallest grids reach.
+Disk: 0.53 TB of snapshots and restart files, 0.7 TB with the pressure files.  The workspace of stage 4 (2.4 TB expected) and this one are the same quota: check `ws_list`/`du` before queueing.  44 jobs are below
+HoreKA2's `MaxSubmitJobs` of 100 (with the chained job of stage 4 and whatever else you have queued).
+
+```
+export CAMPAIGN_DIR=<the workspace folder that holds square_robustness/>     # required: without it the runs would go to the workspace of campaign.conf
+cd ~/hst-tools/hst && git pull                                                 # on the ARM login node, after build.sh has made build-gpu-b200/ (nothing to build here)
+./run_limits.sh --test      # four 8-minute tests (A_h = 1, A_yc = 0.5, A_zc = 1, Re_c = 6000 at A_h = 3), ~0.5 GPU-h
+cd $CAMPAIGN_DIR/square_robustness && python3 status.py --base test ; python3 status.py --mem ; grep -E "ranks =|written in|end of run|rror" test/*/run-*.log
+cd - ; ./run_limits.sh --dry-run          # the plan: 44 jobs, one GPU each, limits from 1:36 h to 18:45 h
+./run_limits.sh                           # asks once, then submits all 44 jobs (--yes: no question)
+./run_limits.sh --status                  # per stage; again at any time: only runs neither finished nor queued are submitted; --again retries FAILED
+```
+
+The tests should show `ranks = 1`, a first q2 of 0.11-0.12, a step time of 0.01-0.03 s (the small grids are launch-bound; the 1a-H3 grid, as large as the 5d ones, measured 0.0175 s) and flat GPU memory.  `MAIL_USER=<address> MAIL_TYPE=FAIL,END ./run_limits.sh`
+adds Slurm mail.  The wrapper refuses to run on an x86 login node when B200 is the partition (`ALLOW_X86=1` overrides), because a job inherits the login node's environment and the binary is aarch64.  Stage 5 has no gate
+in `submit.py` (it needs nothing from the other stages) and can run at the same time as stage 4.
+
+**Analysis.**  `python3 analyse.py --transient 200 --sigma ../square_seed_ensemble/seed_ensemble.csv` (the rest as for the other stages) prints "LOWER LIMITS" and writes `limits.csv` and `limits_orientation.csv`: per
+box and angle the seeds pooled, the difference to the reference in units of the expected scatter (sigma_seed scaled with the volume and the window and divided by the square root of the number of seeds; * = beyond 2.8) for
+q2, eps, S*, L_eps, b_par, b_vv, b_perp and the unforced share, the autocorrelation time of q2, the half-box decorrelation R(Lx/2), R(Lz/2), max |R|, and `surv`, the number of runs whose q2 over the last 100 time
+units is above 0.1 of the baseline's (a run that has gone laminar).  The second table is x(30 deg) - x(0 deg) of each box in units of sigma.  The onset of confinement is the largest box (in the block's order) for which
+two or more quantities are beyond 2.8 sigma in both seeds, or the orientation split is beyond 2.8 in two or more, or R(L/2) exceeds 0.1 (the criterion of `decorrelation.csv`); a box with `surv` below its n is the
+laminar end.  5b answers the same for the height, 5c for the two sides separately (a short x costs more than a short z if the x tail is the issue), and 5d says whether the limit in units of lambda_c moves with Re_c.
+The comparison has the weaknesses already named for the box convergence: sigma_seed is from four seeds, there are 8 quantities per box, and a sigma_seed scaled by the box volume assumes the scatter is statistical (1/sqrt(V T))
+and not a change of the flow.
+
+**Tested here**: `make_manifest.py` (the 37 rows of stages 0-3b identical to before, `--check` identical to the document), `make_runs.py` and `check.py` (82 decks), the first q2 of every deck, a CPU build with 1 rank for the new
+meshes (both A_h = 1 decks for 0.5 time units, and A_h = 1.25, 1.5, 2 for 0.25, each with snapshot, pressure and restart files: exit 0; the five largest of the boxes tried, 5b-Y05 at both angles, 5c-X1, 5c-Z1 and 5d-H15,
+ran 5 steps without an error, and then the 15-minute timeout stopped them: on a busy CPU they take 30-85 s per step), `submit.py` with a stub `sbatch` (44 jobs, `--gres=gpu:1 --ntasks-per-node=1`, the time limits above), `run_limits.sh` and `run_campaign.sh --stages 5a,...` in a clone with stub `sbatch`/`squeue`
+(a refusal without `CAMPAIGN_DIR`, with a missing directory and on x86; the dry run; the sync of the 44 new manifest rows and decks to a workspace that has the older manifest; the submission; a second call
+that submits nothing; a partly queued state that submits the missing four; `--test` with its four runs; mail options; `--status`), and `analyse.py` on stand-ins (existing runs under stage-5 ids: the table, both csv files).
+**Not tested**: anything on HoreKA2 (the real step times of these grids, the GPU memory estimates, the time limits), a GPU run of any stage-5 deck, the limits block on real stage-5 data, and the claim that the first effect
+appears in x before z and y (it is the reason for 5c, not a result).
 
 ## What was tested here, what was not
 

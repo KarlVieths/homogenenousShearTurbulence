@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Queue the robustness campaign on HoreKA2: stage 0 (the seed ensemble), stage 0b (the baseline box again at 0, 7.5, 15 and 45 degrees)
-# and stages 1a to 3b, 41 runs.  Run it on a login node
+# Queue the robustness campaign on HoreKA2: stage 0 (the seed ensemble), stage 0b (the baseline box again at 0, 7.5, 15 and 45 degrees),
+# stages 1a to 3b (41 runs) and stage 5 (5a-5d, the lower limits of the box, 44 runs; ./run_limits.sh queues only those).  Run it on a login node
 # after ./build.sh.  It checks everything it can, copies the two campaign folders to the workspace, shows the plan (jobs, time
 # limits, node-hours), asks once, and submits.  Settings: campaign.conf.
 #
 #   ./run_campaign.sh              the whole campaign
 #   ./run_campaign.sh --dry-run    the plan and the checks only, nothing is submitted
 #   ./run_campaign.sh --yes        without the question (for  ./build.sh && ./run_campaign.sh --yes)
-#   ./run_campaign.sh --stages 0   only these stages (0 0b 1a 1b 1c 1d 1e 2 3a 3b, comma-separated), e.g. to look at stage 0 first;
+#   ./run_campaign.sh --stages 0   only these stages (0 0b 1a 1b 1c 1d 1e 2 3a 3b 5a 5b 5c 5d, comma-separated), e.g. to look at stage 0 first;
 #                                  0 and 0b need no gate and may be queued together
 #   ./run_campaign.sh --status     the state of every run and of the queue
 #   ./run_campaign.sh --test       the 8-minute tests (stage 0, and one run of each kind of grid for s/step and memory) instead
@@ -24,7 +24,7 @@ cd "$ROOT" || exit 1
 # shellcheck disable=SC1091
 . "$ROOT/campaign-lib.sh"
 
-ALL_STAGES=0,0b,1a,1b,1c,1d,1e,2,3a,3b
+ALL_STAGES=0,0b,1a,1b,1c,1d,1e,2,3a,3b,5a,5b,5c,5d      # stage 4 (two nodes) has its own submit_2node.py
 STAGES=$ALL_STAGES; DRY=0; YES=0; STATUS=0; TEST=0; AGAIN=0
 while [ $# -gt 0 ]; do
   case $1 in
@@ -145,15 +145,31 @@ fi
 if [ $TEST = 1 ]; then
   export HST_TEST_PARTITION=${TEST_PARTITION:-${PARTITIONS%%,*}}
   cd "$RB" || exit 1
-  python3 submit.py "${common[@]}" --stages 0 --test || exit 1
-  python3 submit.py "${common[@]}" --ids 1a-H9-t00 1c-R-t00 1e-B-res-t30 3b-H45-Rc6000-t00 --test || exit 1
-  cat <<EOF
+  only5=1; for s in ${STAGES//,/ }; do case $s in 5a|5b|5c|5d) ;; *) only5=0;; esac; done
+  if [ $only5 = 1 ]; then
+    # stage 5 alone (./run_limits.sh --test): the smallest horizontal box, the thinnest box, the narrowest in z and the Re_c = 6000 grid
+    python3 submit.py "${common[@]}" --ids 5a-H1-s1-t00 5b-Y05-s1-t00 5c-Z1-s1-t00 5d-H3-Rc6000-s1-t00 --test || exit 1
+  else
+    python3 submit.py "${common[@]}" --stages 0 --test || exit 1
+    python3 submit.py "${common[@]}" --ids 1a-H9-t00 1c-R-t00 1e-B-res-t30 3b-H45-Rc6000-t00 --test || exit 1
+  fi
+  if [ $only5 = 1 ]; then
+    cat <<EOF
+
+When the jobs are through (squeue -u \$USER), in $RB:
+  python3 status.py --base test ; python3 status.py --mem       s/step, q2 (a first q2 of 0.11-0.12), GPU memory of the four runs
+  grep -E "ranks =|written in|end of run|rror" test/*/run-*.log
+  then  ./run_limits.sh  queues the 44 runs (README, 'Stage 5')
+EOF
+  else
+    cat <<EOF
 
 When the jobs are through (squeue -u \$USER):
   cd $SE && ./check.sh logs test            four distinct seeds, a first q2 of about 0.116 in all four
   cd $RB && ./status.py --base test ; ./status.py --mem
   README step 1.6 turns the s/step into SPEED (campaign.conf)
 EOF
+  fi
   exit 0
 fi
 
