@@ -1929,3 +1929,141 @@ snapshot, went to `spectra/` at first and are in `statistics/spectra/`
 now (the older FINDINGS sections above name the old path); runs made before
 have them in `spectra/`, and the Fortran `postpro` writes its `spectra_*.dat`
 into `statistics/` itself, not into that subdirectory.
+
+## Time-step limits in terms of the CFL number (2026-12-18)
+
+Prompted by Sekimoto, Dong & Jimenez (2016), whose method is like ours in
+space (Fourier in x and z, compact finite differences in y, though with a
+seven-point sixth-order stencil) but fully explicit in time (RK3 with an
+integrating factor, their eq. 4).  A frozen-coefficient analysis of our step, one Fourier mode at a
+time; nothing in the code changed.
+
+**The CFL number of the code.**  `compute_cfl` (`src/hst_transforms.f90`)
+takes cfl = max over the padded physical grid of |u|/dx + |v|/dyl(iy) +
+|w|/dz, with u, v, w the fluctuations about U = S y, W = S2 y (the mean
+shear is in the integrating factor; the (0,0) column is included),
+dx = lx/(2 nxd), dz = lz/nzd and dyl the local y spacing.  It is evaluated
+in the third substep and sets the next step, dt = cflmax/cfl
+(`new_timestep`), so a step can exceed cflmax if the velocity peaks grow
+within it.  The `cfl` column of `Runtimedata` is cfl*deltat, i.e. cflmax
+by construction whenever the CFL sets the step.
+
+**From cfl to the eigenvalues.**  At the cutoff the advective number is
+b = dt |u.k| <= cfl*dt*f with
+
+    f = max(pi nx/nxd, 1.778, 2 pi nz/nzd) <= 2 pi/3,
+
+the largest of kmax dx in x, the maximum of D0^-1 D1 times dy (our compact
+D1: 1.778; spectral: pi) and kmax dz in z.  The viscous number at the
+cutoff is a = dt nu K2max with K2max = (nx alfa0)^2 + (nz beta0)^2 +
+8.571/dy^2 (the maximum of -D0^-1 D2 times dy^2; spectral: pi^2 = 9.87).
+The viscous operator of the d2v equation peaks at 6.0/dy^2, so the eta
+equation binds.  Per substep the step is (c1 + a) u_new = (c1 - a) u +
+c2 z u - c3 z u_prev, with (c1, c2, c3) = `RK_rai(:, i)` and z the
+explicit eigenvalue times dt.  It reduces to plain RK3 at a = 0 and to
+three CN substeps at z = 0.  The largest stable b:
+
+| a (at the cutoff) | 0 | 0.1 | 0.3 | 0.7 | 1 | 2 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| RK3 + CN (the code) | 1.732 | 1.935 | 2.144 | 2.363 | 2.457 | 2.595 | 3.073 |
+| fully explicit RK3 | 1.732 | 1.987 | 2.220 | 2.373 | 2.330 | 1.213 | unstable (a > 2.513) |
+
+With CN the bound never falls below sqrt 3 (that minimum is at a = 0), and
+the viscous damping of the cutoff only widens it.
+
+**All limits.**  The last column writes each one as a bound on cflmax, with
+cfl the computed value (units 1/time; about 100 in the campaign's turbulent
+runs, where dt is about 0.007 at cflmax = 0.7).
+
+| term | treatment | limit on dt | as a bound on cflmax |
+| --- | --- | --- | --- |
+| advection by the fluctuations | RK3 | b <= b_max(a), b_max >= sqrt 3 | cflmax <= sqrt 3/f (0.827 on any mesh); with the cutoff damping b_max(a)/f |
+| viscous terms | CN | none | none (CN under-damps at a > 30, below) |
+| mean-shear advection, shear-periodic wrap | exact phase | none | none |
+| lift-up / tilting term of eta | RK3, one-way v -> eta | none (zero eigenvalue) | none |
+| production filter term of d2v | RK3, real rate | S_tot dt <= 5.0 (4.9 with viscosity) | cflmax <= 5.0 cfl/S_tot |
+| soft damping -g u | RK3, real rate | g dt <= 2.51 (the code warns at 1) | cflmax <= 2.51 cfl/g |
+| hard mask, Stokes-layer force | columns removed / a source | none | none |
+
+S_tot = sqrt(S^2 + S2^2) (the instantaneous value for an oscillating S2).
+Advection is the only limit that binds.  Per mesh:
+
+| mesh nx x ny x nz | nxd x nzd | f (set by) | cflmax at a = 0 | a = 0.3 | a = 0.7 |
+| --- | --- | --- | --- | --- | --- |
+| 168 x 165 x 252 (baseline; also `hst.in`, 1e) | 256 x 768 | 2.062 (x, z) | 0.840 | 1.040 | 1.146 |
+| 83 x 165 x 125, 125 x 165 x 187, 249 x 165 x 374 (1a) | 128 x 384 ... 384 x 1536 | 2.037-2.045 | 0.847-0.850 | 1.05 | 1.16 |
+| 210 x 277 x 315 (3b, A_h = 4.5) | 384 x 1024 | 1.933 (z) | 0.896 | 1.109 | 1.222 |
+| 283 x 277 x 424 (3b, A_h = 6.06), 703 x 926 x 1052 (stage 4) | 512 x 1536, 1536 x 4096 | 1.778 (y) | 0.974 | 1.206 | 1.329 |
+| 511 x 1024 x 170 (`examples/prod_re20000.in`) | 768 x 512 | 2.090 (x) | 0.829 | 1.026 | 1.130 |
+
+The turbulent runs have a = 0.1-0.7 at the cutoff (0.37 baseline, 0.69 at
+Re_c = 2000, 0.26 at Re_c = 6000, 0.21 at Re = 20000), but a depends on Re
+and dt, so sqrt 3/f is the bound to rely on.  The campaign's cflmax = 0.7
+is 17 % below it on the baseline mesh and 28 % below on the 3b and stage-4
+meshes.  `examples/prod_re20000.in` asks for cflmax = 1: above its bound of
+0.83, about at the bound with its cutoff damping (0.98 at a = 0.21).  That
+run stepped at an effective 0.81 in its first segment (the CFL-reset bug,
+"The production run at Re = 20000") and at a true 1.0 (dt = 0.00091) for
+the 10 997 steps after the restart (S t = 90 to 100), without trouble.
+The bounds are worst cases (the velocity peak and an energetic cutoff mode
+at the same point, all directions in phase); runs tolerate more, but the
+lag of the CFL eats into the margin.
+
+**CN and growing steps.**  CN is A-stable but not L-stable.  The damping
+of the cutoff over one step is 0.690 at a = 0.37 (exact 0.691), 0.023 at
+a = 10, -0.36 at a = 50 and -0.78 at a = 200.  Turbulent runs never come
+near.  A decaying run does: `new_timestep` caps dt only through the CFL, so
+dt grows like 1/u', and then the filter limit S_tot dt <= 5 and the weak
+damping of the cutoff are the only limits left.  A cap dt <= c/S would cost
+nothing in turbulent runs (not implemented; the `deltat` column of a
+decayed stage-3a run would show how far dt went).
+
+**The production filter term.**  The filter multiplies the production
+-v (S, 0, S2) of the momentum equation by G(alfa, beta).  The pressure
+source becomes -(1 + G)(S d_x + S2 d_z) v, and in the Laplacian of the v
+equation the mean-shear terms leave
+
+    d_t lap v + (S y d_x + S2 y d_z) lap v = -(1 - G)(S d_x + S2 d_z) d_y v + ...
+
+(`expl` of the d2v equation in `buildrhs_prepare`).  At G = 1 the right-hand
+side vanishes and lap v is carried by the mean flow (the Kelvin invariant),
+which the integrating factor does exactly.  With K1 and K2 the modified
+wavenumbers of D0^-1 D1 (odd in ky) and -D0^-1 D2 (even), a mode
+exp(i ky y) of a column obeys d_t v = lambda v with
+
+    lambda = -(1 - G) (alfa S + beta S2) K1/(K2 + kh^2),   kh^2 = alfa^2 + beta^2.
+
+lambda is real: the i of d_x times the i of the antisymmetric D1.  It is the
+rate of change of lap v in the frame of the mean flow.  With alfa S +
+beta S2 = kh S_tot cos(phi) (phi the angle between (alfa, beta) and
+(S, S2)), and K2 >= K1^2 for our stencils at every ky dy (to 1e-8; at
+ky dy = pi/2, 2.52 against 2.29),
+
+    |lambda| <= (1 - G) |cos(phi)| S_tot/2.
+
+The maximum is reached at ky = +-kh, to four digits when kh dy <= 0.5, which
+holds for every filtered column.  It does not depend on |kh|.  The columns
+with G < 1 have kh < kc (1 + e): in the baseline box (kc = 2 pi/sqrt 3,
+e = 0.3) 30 columns with G = 0 (kh < 2.54) and 66 in the edge
+(2.54-4.72).  lambda < 0 for (alfa S + beta S2) ky > 0, where RK3 needs
+|lambda| dt <= 2.513 (2.49 at a = 0.3, 2.46 at a = 1), so S_tot dt <= 5.0
+for the worst column.  lambda > 0 for the other sign.  There RK3 gives
+1 + z + z^2/2 + z^3/6, just below e^z (relative error z^4/24), so it never
+amplifies beyond the physical growth: no limit.  Check: with the drift of ky
+(Kelvin), an inviscid column with G = 0 keeps |k| v constant instead of
+k^2 v, i.e. its Orr amplification of v is the square root of the
+unfiltered one.  The campaign (dt = 0.0035-0.0088, S_tot = 1) has
+|lambda| dt <= 0.0044, about 570 times below the limit.
+
+**Fully explicit viscous terms, as Sekimoto et al.**  The extra limit would
+be a <= 1.84 at cflmax = 0.7 (the explicit-RK3 row of the first table at
+b = 1.44), i.e. cflmax <= 1.84 cfl/(nu K2max).  The explicit viscous step
+divided by the measured step (PERFORMANCE_B200.md) is 2.7 at Re_c = 2000
+(the worst turbulent case: lowest energy), 4.6-6.1 at Re_c = 3000, 7.6 at
+Re_c = 6000 and 10-19 for stage 4 (dt from the cost model).  So their claim
+holds for every turbulent run: advection sets dt either way.  Explicit
+viscous terms would bind only in decaying runs, low-amplitude starts,
+`linear = .true.` and on a stretched y grid.  They would buy no speed: the
+same three line solves per substep remain, and the two implicit ones are
+8-9 % of an A100 step ("The line solver's latency") and memory-bound.  Not
+implemented.
